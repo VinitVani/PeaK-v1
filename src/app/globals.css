@@ -1,26 +1,236 @@
 @import "tailwindcss";
 
+/* ---------- Design tokens ---------- */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+  color-scheme: light;
+  --page: #f3f4f6;
+  --surface: #ffffff;
+  --surface-2: #f7f8fa;
+  --surface-3: #eef0f3;
+  --ink: #0d1117;
+  --ink-2: #4b5563;
+  --muted: #8b93a1;
+  --grid: #e9ebef;
+  --axis: #d3d8e0;
+  --border: #e5e7eb;
+  --border-strong: #d1d5db;
+  --good: #0f7b3e;
+  --good-bg: #e6f4ec;
+  --bad: #c62828;
+  --bad-bg: #fdecec;
+  --warn: #9a6700;
+  --warn-bg: #fff4d6;
+  --accent: #2a78d6;
+  --accent-bg: #e8f0fc;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.05);
+  --shadow-md: 0 4px 12px rgba(16, 24, 40, 0.08), 0 1px 3px rgba(16, 24, 40, 0.05);
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  /* sidebar is dark in both themes */
+  --side: #0b1526;
+  --side-2: #12203a;
+  --side-ink: #eef2f8;
+  --side-ink-2: #97a3b8;
+  --side-border: rgba(255, 255, 255, 0.08);
+
+  --c-equity: #2a78d6;
+  --c-debt: #eb6834;
+  --c-cash: #1baf7a;
+  --c-hybrid: #eda100;
+  --c-gold: #e87ba4;
+  --c-other: #008300;
+  --c-neutral: #8b93a1;
+  --c-pos: #2a78d6;
+  --c-neg: #e34948;
+  /* UI-11: equity mix (sequential blue, validated contrast) */
+  --c-eq-index: #184f95;
+  --c-eq-active: #2a78d6;
+  --c-eq-stocks: #5598e7;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0b0d10;
+    --surface: #14171b;
+    --surface-2: #1a1e23;
+    --surface-3: #22272e;
+    --ink: #f3f5f7;
+    --ink-2: #aab2bd;
+    --muted: #6f7883;
+    --grid: #232830;
+    --axis: #2f353d;
+    --border: #262b32;
+    --border-strong: #363c45;
+    --good: #3ccf7a;
+    --good-bg: rgba(60, 207, 122, 0.12);
+    --bad: #f07070;
+    --bad-bg: rgba(240, 112, 112, 0.12);
+    --warn: #e5b84a;
+    --warn-bg: rgba(229, 184, 74, 0.12);
+    --accent: #3987e5;
+    --accent-bg: rgba(57, 135, 229, 0.14);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.5);
+
+    --side: #07090c;
+    --side-2: #0f1216;
+    --side-ink: #eef2f8;
+    --side-ink-2: #8a94a3;
+    --side-border: rgba(255, 255, 255, 0.07);
+
+    --c-equity: #3987e5;
+    --c-debt: #d95926;
+    --c-cash: #199e70;
+    --c-hybrid: #c98500;
+    --c-gold: #d55181;
+    --c-other: #008300;
+    --c-neutral: #6f7883;
+    --c-pos: #3987e5;
+    --c-neg: #e66767;
+    --c-eq-index: #9ec5f4;
+    --c-eq-active: #3987e5;
+    --c-eq-stocks: #256abf;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-grid: var(--grid);
+  --color-axis: var(--axis);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-good: var(--good);
+  --color-good-bg: var(--good-bg);
+  --color-bad: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-accent: var(--accent);
+  --color-accent-bg: var(--accent-bg);
+  --color-side: var(--side);
+  --color-side-2: var(--side-2);
+  --color-side-ink: var(--side-ink);
+  --color-side-ink-2: var(--side-ink-2);
+  --color-side-line: var(--side-border);
+  --font-sans: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --shadow-card: var(--shadow);
+  --shadow-pop: var(--shadow-md);
+}
+
+/* ---------- Base ---------- */
+html {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-feature-settings: "cv11", "ss01", "ss03";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--accent-bg);
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Uppercase micro label used for KPI names, table headers, section eyebrows */
+.label {
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Card */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+/* ---------- Form controls ---------- */
+input:not([type="radio"]):not([type="checkbox"]),
+select,
+textarea {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  height: 38px;
+  padding: 0 11px;
+  font: inherit;
+  font-size: 14px;
+  min-width: 0;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+textarea {
+  height: auto;
+  padding: 9px 11px;
+}
+input::placeholder {
+  color: var(--muted);
+}
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
+}
+input[type="number"],
+input[inputmode="decimal"] {
+  font-variant-numeric: tabular-nums;
+}
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+select {
+  appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b93a1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+/* Table inputs are compact */
+table input:not([type="radio"]) {
+  height: 34px;
+  padding: 0 9px;
+  background: var(--surface-2);
+  border-color: transparent;
+}
+table input:not([type="radio"]):hover {
+  border-color: var(--border-strong);
+}
+table input:not([type="radio"]):focus {
+  background: var(--surface);
+}
+
+.recharts-wrapper,
+.recharts-surface {
+  outline: none;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--good) 45%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+.live-dot {
+  animation: pulse-dot 2s ease-out infinite;
 }

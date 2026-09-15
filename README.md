@@ -1,36 +1,164 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PeaK — personal portfolio dashboard
 
-## Getting Started
+A local, single-user dashboard that puts your bank balances, mutual funds, stocks, bonds
+and retirement accounts (PPF / EPF / NPS) on one screen and tells you what is actually
+happening across all of them. Everything is entered by hand, once a month. Data never
+leaves your machine — it lives in a SQLite file under `data/`.
 
-First, run the development server:
+## Run it
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev          # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Want to see it populated before entering your own numbers?
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run seed:demo            # seeds data/peak.db (the first profile) if it is empty
+npm run seed:demo -- --reset # wipe that profile and re-seed
+# or tick "Demo profile" when creating a profile in the app (Profiles → New profile)
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+To keep the demo *and* track real money, create a second profile for yourself.
 
-## Learn More
+## Security
 
-To learn more about Next.js, take a look at the following resources:
+- **Owner account.** The first visit asks you to create a username and password (min 8
+  characters). Everything in the app — pages, server actions, and the `/api/*` routes —
+  requires a signed-in session (a signed, HTTP-only cookie valid for 30 days). **Sign out**
+  signs out every browser; **Profiles → Account** changes the password (which also signs
+  out everywhere else).
+- **Profile PINs.** Every non-demo profile must have a 4–6 digit PIN. Opening such a
+  profile shows a lock screen; the first time, it asks you to create the PIN. An unlock
+  lasts 8 hours or until you press **Lock** / sign out. Demo profiles never ask for a PIN.
+  Change a PIN from **Profiles** (needs the current PIN).
+- **Storage.** Password and PINs are scrypt-hashed in `data/auth.json` /
+  `data/profiles.json` (file mode 600, written atomically with a `.bak` of the previous
+  version) next to a random server secret used to sign cookies. PIN hashes never leave the
+  server. Nothing is sent anywhere.
+- **Brute force.** Repeated wrong passwords or PINs back off exponentially. Browsers that
+  have signed in before get their own attempt budget, so someone guessing from another
+  device can't lock you out of your usual browser.
+- **Recovery.** If `auth.json` or `profiles.json` is damaged, PeaK restores it from its
+  `.bak`; if both are unreadable it refuses to start rather than guessing. Forgot the
+  password? Stop the app, delete `data/auth.json` (and `.bak`) and sign up again. Forgot a
+  PIN? Remove `pinHash`/`pinSalt` for that profile in `data/profiles.json`; you'll be
+  asked to set a new one.
+- This is a lock for a personal machine / home network, not hardened for the public
+  internet — don't expose it without HTTPS and a reverse proxy.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Every day: the Today page
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The home screen is a daily briefing, not a monthly report:
 
-## Deploy on Vercel
+- **Net worth, today's move, this week, this month** — from a *daily ledger* of values
+  PeaK writes every day (live price × your units; holdings without a live price are
+  carried at their monthly value). On first visit it **backfills ~90 days** from
+  mfapi/Yahoo price history so the chart is full from day one. Every move is **market
+  movement only**: SIPs, monthly updates, bank-balance changes and added or removed
+  holdings are reported separately as *new money*, never as gains or losses.
+- **You vs. Nifty 50** — a daily performance index (unaffected by new money) against the
+  index, rebased to 100, with 1W/1M/3M. The Nifty history keeps updating with each capture.
+- **Needs attention** — overdue monthly update, stale prices, SIPs due this week, big
+  single-day moves, holdings 10%+ below their 90-day high, deep losses vs cost.
+- **Market pulse** — Nifty 50, Sensex, Nifty Midcap 100, gold ₹/g, USD/INR.
+- **What moved your portfolio** — each holding's rupee contribution to the market change
+  over Today / 1W / 1M / 3M, ranked, with the split by asset class, the new money excluded,
+  and a table view. This is the "why", not just the "how much".
+- **Up next** (SIP calendar from the SIP amount/day on each holding) and a
+  **check-in streak**.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+**Daily job.** While the app is running, at the time set in Settings (default 18:30 IST)
+it refreshes prices, records the day's values, and — if you connect a Telegram bot —
+sends a two-line digest to your phone. The scheduler starts with the server
+(`src/instrumentation.ts`), so restart `npm run dev` / `npm start` after upgrading.
+Keep the app running with `npm run build && npm start` under `launchd` for a truly
+hands-off daily record; opening the Today page also captures the day if the job hasn't.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+**Telegram in two minutes.** Create a bot with **@BotFather** (copy the token), send
+your bot any message, get your chat id from **@userinfobot**, paste both in Settings →
+*Daily digest*, then *Send test digest*.
+
+**Phone.** Add the app to your home screen (it ships a web-app manifest); it works on
+your LAN via the Network URL that `npm run dev` prints.
+
+## Profiles
+
+PeaK keeps any number of **profiles** — completely separate portfolios, each in its own
+SQLite file under `data/`. Use the switcher at the top of the sidebar to change profile,
+or **Profiles → New profile** to add one (optionally pre-filled with demo data). The
+database that existed before profiles were introduced becomes the first profile
+(named *Demo portfolio* if it had data). Deleting a profile deletes its file.
+
+## Monthly routine (about 5 minutes)
+
+1. **Holdings** — add each account / fund / stock / scheme once. Pick a *type* (bank, MF,
+   stock…) and an *asset class* (equity, debt, cash, hybrid, gold) — the class drives
+   allocation. Archive a holding when you exit it; its history stays.
+2. **Monthly updates → Open month** — the form is prefilled with last month's values.
+   For each holding enter:
+   - **Invested (total)** — the cumulative amount you have put in so far (cost basis),
+     *not* this month's SIP. Bank accounts skip this.
+   - **Current value** — what it is worth today. For MFs / stocks / SGBs you can type
+     units and NAV/price instead and the value is computed.
+   - Leave *value* blank to skip a holding that month.
+3. **Overview** — read the insights. (Saving a month takes you to **Today**.)
+
+## Live prices
+
+Holdings can be linked to a free public price source; the dashboard then shows a
+**live** net worth on top of your last monthly snapshot (live price × the units you
+recorded), and the monthly form gets a **Fetch latest prices** button that fills in the
+NAV / price column for you.
+
+| Holding type | Source | What you link |
+|---|---|---|
+| Mutual fund | AMFI NAV via [mfapi.in](https://www.mfapi.in) | Search the scheme name; pick the exact plan (Direct/Regular, Growth/IDCW) |
+| Stock, bond, ETF | Yahoo Finance | Search the company; only NSE (`.NS`) and BSE (`.BO`) listings are accepted, so every price is in rupees |
+| Gold / SGB | Gold spot ₹/gram (COMEX gold × USD/INR) or any Yahoo symbol (e.g. `GOLDBEES.NS`) | Units = grams for spot |
+
+Set the link on the holding's edit page under **Live price**. Prices are cached in the
+database, refreshed automatically when a page opens and the last attempt is older than
+4 hours, or on demand with **Refresh prices**. A failed refresh keeps the last good price,
+is flagged as such, and shows the error; "prices <time>" always means the last *successful*
+refresh. Bonds and "Other" holdings linked to a price get units and price fields too.
+
+Caveats: both sources are unofficial and free — Yahoo occasionally rate-limits (the app
+retries); MF NAVs are end-of-day; gold spot excludes Indian import duty and GST, so it
+runs a few percent below IBJA/retail. Bank, FD, PPF, EPF and NPS have no live source.
+
+## What the dashboard tells you
+
+- **Net worth**, this month's change, lifetime gain and **portfolio XIRR**.
+- **Insights** — plain-language observations: how much of this month's change was new
+  money vs. market movement, concentration in a single holding, drift from your target
+  allocation, months of expenses your cash covers, best/worst movers, holdings below cost.
+- **Net worth over time**, stacked by asset class, against the amount invested.
+- **Where each month's change came from** — contributions vs. market gain/loss.
+- **Allocation** vs. targets you set in Settings.
+- **Holdings table** — invested, value, gain, XIRR, 1-month change and weight for each.
+
+Every chart has a **Table** toggle with the exact numbers.
+
+### How the numbers are defined
+
+- *Gain* = value − invested (lifetime, based on the cost basis you enter).
+- *Contribution* for a month = Δ invested; *market gain* = Δ value − Δ invested.
+- *Contribution* treats a holding's first month as new money (its full value) and a month
+  it disappears as money out, so selling into cash or starting to track an old investment
+  never shows up as market gain or loss.
+- *XIRR* is the money-weighted return **since you started tracking**: the first snapshot's
+  market value is the opening purchase, later Δ invested amounts are dated cash flows, a
+  holding that disappears returns its last value, and the latest value closes the position.
+  It needs two months; until there is a year of history PeaK shows the actual return over
+  the period instead of an annualised figure.
+
+## Stack
+
+Next.js 16 (App Router, Server Functions) · TypeScript · Tailwind 4 · SQLite via
+`better-sqlite3` + Drizzle · Recharts. A local owner account only — no cloud services. The
+only outbound calls are price lookups (mfapi.in, Yahoo Finance) and, if you set it up,
+Telegram.
+
+Set `PEAK_DATA_DIR` to move the data folder (profiles + registry), e.g. into iCloud Drive for backup.
