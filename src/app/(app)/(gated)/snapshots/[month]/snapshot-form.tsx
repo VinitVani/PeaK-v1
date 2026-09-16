@@ -5,7 +5,7 @@ import { useActionState, useMemo, useState } from "react";
 import { IconAlert, IconRefresh } from "@/components/icons";
 import { Button, Card, ClassDot, Delta, DeltaChip, LinkButton, Td, Th } from "@/components/ui";
 import { saveSnapshot, type SnapshotState } from "@/lib/actions";
-import { inr, inrDelta, pctDelta, timeLabel } from "@/lib/format";
+import { currentMonth, inr, inrDelta, monthLabel, pctDelta, timeLabel } from "@/lib/format";
 import { CASH_LIKE_TYPES, HOLDING_TYPE_LABELS, UNIT_PRICED_TYPES, type AssetClass, type HoldingType } from "@/lib/types";
 
 export type SnapshotRow = {
@@ -49,10 +49,16 @@ export function SnapshotForm({ profileId, month, rows, note }: { profileId: stri
   const set = (id: number, patch: Partial<Draft>) =>
     setDrafts((d) => {
       const next = { ...d[id], ...patch };
-      // units × price drives value for unit-priced holdings.
       const u = toNum(next.units);
       const p = toNum(next.price);
+      // units × price drives value for unit-priced holdings.
       if (("units" in patch || "price" in patch) && u !== null && p !== null) next.value = String(Math.round(u * p * 100) / 100);
+      // CALC-24: a value typed by hand wins over a price prefilled from last month — drop
+      // the stale price it contradicts, so the month isn't scored against an old NAV.
+      else if ("value" in patch) {
+        const v = toNum(next.value);
+        if (v !== null && u !== null && p !== null && Math.abs(u * p - v) > Math.max(1, v * 0.005)) next.price = "";
+      }
       return { ...d, [id]: next };
     });
 
@@ -81,6 +87,9 @@ export function SnapshotForm({ profileId, month, rows, note }: { profileId: stri
   const changePct = change !== null && totals.prevValue > 0 ? (change / totals.prevValue) * 100 : null;
 
   const priceRows = rows.filter((r) => r.linked && hasPriceInputs(r));
+  // DATA-06: live prices are today's. Offering them for an earlier month would overwrite
+  // that month's closing values with today's, silently rewriting history.
+  const isCurrentMonth = month === currentMonth();
   const [fetching, setFetching] = useState(false);
   const [fetchMsg, setFetchMsg] = useState<string | null>(null);
 
@@ -125,7 +134,16 @@ export function SnapshotForm({ profileId, month, rows, note }: { profileId: stri
   const inputCls = (id: number, field: keyof Draft, extra = "") => `w-full text-right ${extra} ${invalidIds.has(id) && isInvalid(drafts[id][field]) ? "!border-bad !bg-bad-bg" : ""}`;
 
   return (
-    <form action={action}>
+    <form
+      action={action}
+      onSubmit={(e) => {
+        // DATA-12: saving with every value cleared deletes the month. Ask first — deleting it
+        // from the month list asks, so doing it by accident here shouldn't be silent.
+        if (totals.counted === 0 && !window.confirm(`Every value is blank, so saving will delete ${monthLabel(month)} and its daily history. Continue?`)) {
+          e.preventDefault();
+        }
+      }}
+    >
       <input type="hidden" name="profileId" value={profileId} />
       <input type="hidden" name="month" value={month} />
 
@@ -150,7 +168,7 @@ export function SnapshotForm({ profileId, month, rows, note }: { profileId: stri
         subtitle="Invested is the cumulative amount put in (cost basis), not this month's SIP. Clear a value to skip that holding this month."
         padded={false}
         action={
-          priceRows.length > 0 ? (
+          priceRows.length > 0 && isCurrentMonth ? (
             <Button type="button" variant="secondary" onClick={fetchPrices} disabled={fetching}>
               <IconRefresh className={fetching ? "animate-spin" : ""} />
               {fetching ? "Fetching…" : `Fetch latest prices (${priceRows.length})`}

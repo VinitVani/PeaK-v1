@@ -2,7 +2,7 @@
 
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { MonthTotals } from "@/lib/finance";
-import { inr, inrCompact, inrDelta, monthLabel, monthShort } from "@/lib/format";
+import { inrCompact, inrDelta, monthLabel, monthShort } from "@/lib/format";
 import { AXIS_TICK, ChartShell, Legend, TooltipBox } from "./chart-shell";
 
 type Row = { month: string; contribution: number; marketGain: number };
@@ -73,9 +73,11 @@ export function ContributionChart({ series }: { series: MonthTotals[] }) {
         {data.map((r) => (
           <tr key={r.month} className="border-b border-line last:border-0">
             <td className="py-2 px-2">{monthLabel(r.month)}</td>
-            <td className="text-right py-2 px-2">{inr(r.contribution)}</td>
-            <td className="text-right py-2 px-2">{inr(r.marketGain)}</td>
-            <td className="text-right py-2 px-2 font-medium">{inr(r.contribution + r.marketGain)}</td>
+            {/* FMT-08: signed values use the same "−₹8,994" / "+₹1.2L" formatting as the rest
+                of the page — inr() emits Intl's ASCII hyphen and no plus sign. */}
+            <td className="text-right py-2 px-2">{inrDelta(r.contribution)}</td>
+            <td className="text-right py-2 px-2">{inrDelta(r.marketGain)}</td>
+            <td className="text-right py-2 px-2 font-medium">{inrDelta(r.contribution + r.marketGain)}</td>
           </tr>
         ))}
       </tbody>

@@ -25,7 +25,7 @@ import {
   verifyAccount,
   verifySecret,
 } from "./auth";
-import { backfillHistory, checkIn } from "./daily";
+import { backfillHistory, captureToday, checkIn, clearHoldingHistory, clearMonthHistory } from "./daily";
 import { actionConn, closeDb, dbForProfile, holdings, snapshots, snapshotEntries } from "./db";
 import { seedDemo } from "./db/seed-demo.mjs";
 import { currentMonth, isValidMonth } from "./format";
@@ -137,22 +137,32 @@ export async function saveHolding(_prev: FormState, fd: FormData): Promise<FormS
   };
 
   const idRaw = str(fd, "id");
+  let relinked = false;
   if (idRaw) {
     const id = Number(idRaw);
     const before = Number.isInteger(id) ? db.select().from(holdings).where(eq(holdings.id, id)).get() : undefined;
     if (!before) return { error: "That holding no longer exists." };
     db.update(holdings).set(values).where(eq(holdings.id, id)).run();
-    if (before.symbol !== values.symbol || before.priceSource !== values.priceSource) await clearPriceCache(id, db);
+    // DAILY-10: a new ticker or scheme code means every stored price belongs to the old
+    // instrument. Drop the cache *and* this holding's daily history, or the switch reads as
+    // a one-day market move and leaves a permanent step in the performance index.
+    if (before.symbol !== values.symbol || before.priceSource !== values.priceSource) {
+      await clearPriceCache(id, db);
+      relinked = clearHoldingHistory(db, id) > 0;
+    }
   } else {
     db.insert(holdings).values({ ...values, createdAt: new Date().toISOString() }).run();
   }
   revalidateAll();
-  redirect("/holdings");
+  redirect(relinked ? "/holdings?relinked=1" : "/holdings");
 }
 
 export async function setHoldingActive(profileId: string, id: number, isActive: boolean) {
   const { db } = await actionConn(profileId);
   db.update(holdings).set({ isActive }).where(eq(holdings.id, id)).run();
+  // DATA-07: an archived holding stops refreshing, so a cached quote would sit there frozen
+  // and keep reporting the day it was archived as today's move.
+  if (!isActive) await clearPriceCache(id, db);
   revalidateAll();
 }
 
@@ -195,7 +205,9 @@ export async function saveSnapshot(_prev: SnapshotState, fd: FormData): Promise<
     .all()
     .filter((h) => fd.has(`value_${h.id}`));
 
-  const parsed: { id: number; type: HoldingType; value: Parsed; invested: Parsed; units: Parsed; price: Parsed }[] = [];
+  // DATA-10: remember whether the form actually rendered units/price for a row. A holding
+  // that isn't unit-priced (or was unlinked) posts neither, and must keep what's stored.
+  const parsed: { id: number; type: HoldingType; value: Parsed; invested: Parsed; units: Parsed; price: Parsed; hasUnits: boolean; hasPrice: boolean }[] = [];
   const invalid: { id: number; name: string }[] = [];
   for (const h of inForm) {
     const row = {
@@ -205,6 +217,8 @@ export async function saveSnapshot(_prev: SnapshotState, fd: FormData): Promise<
       invested: parseAmount(fd, `invested_${h.id}`),
       units: parseAmount(fd, `units_${h.id}`),
       price: parseAmount(fd, `price_${h.id}`),
+      hasUnits: fd.has(`units_${h.id}`),
+      hasPrice: fd.has(`price_${h.id}`),
     };
     if ([row.value, row.invested, row.units, row.price].some((p) => p.kind === "invalid")) invalid.push({ id: h.id, name: h.name });
     else parsed.push(row);
@@ -237,8 +251,11 @@ export async function saveSnapshot(_prev: SnapshotState, fd: FormData): Promise<
       }
       const value = r.value.value;
       const invested = CASH_LIKE_TYPES.has(r.type) ? value : (okOrNull(r.invested) ?? value);
-      const units = okOrNull(r.units);
-      const price = okOrNull(r.price);
+      // DATA-10: only overwrite units/price when the form rendered them — otherwise saving
+      // any month after unlinking a holding would silently erase its recorded unit count.
+      const existing = tx.select().from(snapshotEntries).where(and(eq(snapshotEntries.snapshotId, snap.id), eq(snapshotEntries.holdingId, r.id))).get();
+      const units = r.hasUnits ? okOrNull(r.units) : (existing?.units ?? null);
+      const price = r.hasPrice ? okOrNull(r.price) : (existing?.price ?? null);
       tx.insert(snapshotEntries)
         .values({ snapshotId: snap.id, holdingId: r.id, invested, value, units, price })
         .onConflictDoUpdate({ target: [snapshotEntries.snapshotId, snapshotEntries.holdingId], set: { invested, value, units, price } })
@@ -250,13 +267,23 @@ export async function saveSnapshot(_prev: SnapshotState, fd: FormData): Promise<
     if (left === 0) tx.delete(snapshots).where(eq(snapshots.id, snap.id)).run();
   });
 
+  // DATA-11: fold the update into today's ledger immediately. Otherwise Today's headline
+  // reads the new snapshot while the chart under it still shows the old capture, and the
+  // period tiles ignore the update entirely until the next refresh.
+  await captureToday(db);
   revalidateAll();
   redirect("/");
 }
 
 export async function deleteSnapshot(profileId: string, id: number) {
   const { db } = await actionConn(profileId);
-  db.delete(snapshots).where(eq(snapshots.id, id)).run();
+  const snap = db.select().from(snapshots).where(eq(snapshots.id, id)).get();
+  if (snap) {
+    db.delete(snapshots).where(eq(snapshots.id, id)).run();
+    // DATA-09: daily_values has no foreign key to snapshots, so take that month's rows with
+    // it — otherwise Today and the 90-day chart keep reporting a month that no longer exists.
+    clearMonthHistory(db, snap.month);
+  }
   revalidateAll();
   redirect("/snapshots");
 }

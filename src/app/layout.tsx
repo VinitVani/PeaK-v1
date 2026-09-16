@@ -12,7 +12,9 @@ export const metadata: Metadata = {
   title: { default: "PeaK · Portfolio", template: "%s · PeaK" },
   description: "Personal net-worth and investment dashboard",
   appleWebApp: { capable: true, title: "PeaK", statusBarStyle: "black-translucent" },
-  icons: { apple: "/apple-icon.png" },
+  // UI-17: declaring `icons` replaces Next's automatic file-convention links, so the tab
+  // icon has to be named here too — otherwise browsers fall back to /favicon.ico, which 404s.
+  icons: { icon: "/icon.png", apple: "/apple-icon.png" },
 };
 
 // UI-12: let content extend under the iOS status bar; layouts pad with safe-area insets.

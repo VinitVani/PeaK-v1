@@ -38,7 +38,12 @@ const MONTHS = ["2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06"
 export function seedDemo(sqlite, { reset = false } = {}) {
   migrate(sqlite);
   if (reset) {
-    sqlite.exec("DELETE FROM price_cache; DELETE FROM snapshot_entries; DELETE FROM snapshots; DELETE FROM holdings; DELETE FROM settings;");
+    // OPS-05: also clear the tables that aren't reachable from holdings, or the fresh demo
+    // inherits the previous portfolio's benchmark line and check-in streak.
+    // (daily_values cascades from holdings.)
+    sqlite.exec(
+      "DELETE FROM price_cache; DELETE FROM snapshot_entries; DELETE FROM snapshots; DELETE FROM holdings; DELETE FROM settings; DELETE FROM market_history; DELETE FROM market_cache; DELETE FROM checkins;",
+    );
   }
   const count = sqlite.prepare("SELECT COUNT(*) AS n FROM holdings").get().n;
   if (count > 0) return false;

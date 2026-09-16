@@ -78,13 +78,15 @@ export async function captureToday(db: Db): Promise<{ date: string; total: numbe
         .onConflictDoUpdate({ target: [dailyValues.date, dailyValues.holdingId], set: { price, value, source, invested: r.invested } })
         .run();
 
-      // CALC-09: prices published for an earlier day (e.g. a NAV dated yesterday) belong to
-      // that day. Correct the ledger from that date on, preserving each row's units.
+      // CALC-09: a price published for an earlier day (e.g. a NAV dated yesterday) belongs to
+      // that day — correct that row, preserving its units. DAILY-06: only that one day. A
+      // cached quote that is several days old says nothing about the days after it, and
+      // rewriting them destroys prices already recorded for those days.
       if (price !== null && lp!.priceDate && lp!.priceDate < date) {
         tx.run(sql`
           update ${dailyValues}
           set value = case when price > 0 then value * ${price} / price else value end, price = ${price}
-          where holding_id = ${r.holdingId} and date >= ${lp!.priceDate} and date < ${date}
+          where holding_id = ${r.holdingId} and date = ${lp!.priceDate}
             and price is not null and price != ${price}
         `);
       }
@@ -105,17 +107,23 @@ export function dailyRowCount(db: Db): number {
 
 // ---------- Backfill ----------
 
-function forwardFill(points: PricePoint[], dates: string[]): Map<string, number> {
+/**
+ * Carries each quote forward to the days that follow it. `fillBefore` decides what happens
+ * to dates *before* the first quote: for a holding's own price that approximation is
+ * harmless, but for a benchmark being rebased it would turn a three-day move into a
+ * three-month one (DAILY-07), so those dates are left out instead.
+ */
+function forwardFill(points: PricePoint[], dates: string[], { fillBefore = true }: { fillBefore?: boolean } = {}): Map<string, number> {
   const out = new Map<string, number>();
   if (points.length === 0) return out;
   let i = 0;
-  let last = points[0].price; // dates before the first quote get the first quote (approximation)
+  let last: number | null = fillBefore ? points[0].price : null;
   for (const d of dates) {
     while (i < points.length && points[i].date <= d) {
       last = points[i].price;
       i++;
     }
-    out.set(d, last);
+    if (last !== null) out.set(d, last);
   }
   return out;
 }
@@ -197,7 +205,10 @@ export async function backfillHistory(db: Db, days = HISTORY_DAYS): Promise<{ da
           .onConflictDoUpdate({
             target: [dailyValues.date, dailyValues.holdingId],
             set: { price, value, source: "backfill", invested: r.invested },
-            setWhere: sql`${dailyValues.source} not in ('live', 'stale')`,
+            // DAILY-05: only ever replace a previous reconstruction. Rows captured live
+            // ('live'/'stale') or carried from a monthly update ('snapshot') are real
+            // observations of that day and must survive a rebuild.
+            setWhere: sql`${dailyValues.source} = 'backfill'`,
           })
           .run();
       }
@@ -253,6 +264,13 @@ function loadLedger(db: Db, fromDate: string): { dates: string[]; byDate: Map<st
  */
 function splitChange(a: LedgerRow | undefined, b: LedgerRow | undefined): { flow: number; market: number } {
   if (a && b) {
+    // Priced holdings: only the price move is market movement. Units bought, sold or
+    // corrected are new money, even when the cost basis wasn't updated to match.
+    if (a.price !== null && b.price !== null && a.price > 0 && b.price > 0) {
+      const units = a.value / a.price;
+      const market = units * (b.price - a.price);
+      return { flow: b.value - a.value - market, market };
+    }
     const flow = a.invested !== null && b.invested !== null ? b.invested - a.invested : 0;
     return { flow, market: b.value - a.value - flow };
   }
@@ -415,9 +433,29 @@ export function readHoldingPeaks(db: Db, days = HISTORY_DAYS): Map<number, Price
   return out;
 }
 
+/**
+ * Drops a holding's daily history. DAILY-10: after its ticker or scheme code changes, every
+ * stored price belongs to the old instrument — keeping them would read the switch as a
+ * one-day market move and leave a permanent step in the performance index.
+ */
+export function clearHoldingHistory(db: Db, holdingId: number): number {
+  return db.delete(dailyValues).where(eq(dailyValues.holdingId, holdingId)).run().changes;
+}
+
+/**
+ * Drops the daily rows belonging to one month. DATA-09: `daily_values` has no foreign key to
+ * `snapshots`, so deleting a monthly update would otherwise leave Today and the 90-day chart
+ * reporting values derived from a month that no longer exists.
+ */
+export function clearMonthHistory(db: Db, month: string): number {
+  return db.delete(dailyValues).where(sql`${dailyValues.date} like ${`${month}-%`}`).run().changes;
+}
+
 /** Benchmark closes aligned to the portfolio series dates (forward-filled). */
 export function readBenchmark(db: Db, dates: string[]): Map<string, number> {
-  return forwardFill(readMarketHistory(db, BENCHMARK_SYMBOL), dates);
+  // DAILY-07: never project the first stored close backwards — the comparison would claim
+  // the index barely moved over a window it has no data for.
+  return forwardFill(readMarketHistory(db, BENCHMARK_SYMBOL), dates, { fillBefore: false });
 }
 
 // ---------- Check-ins ----------

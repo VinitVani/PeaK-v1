@@ -129,7 +129,9 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
                 Rebuild 90-day history
               </Button>
             </form>
-            <span className="text-[12px] text-muted">{dailyRows} daily rows stored. Rebuild after changing units in a monthly update.</span>
+            <span className="text-[12px] text-muted">
+              {dailyRows} daily rows stored. Rebuilding refills days reconstructed from price history; days PeaK already recorded are kept as they were.
+            </span>
           </div>
         </div>
       </Card>

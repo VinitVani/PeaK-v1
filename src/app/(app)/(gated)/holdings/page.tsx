@@ -11,9 +11,10 @@ import { ASSET_CLASS_LABELS, HOLDING_TYPE_LABELS, type AssetClass, type HoldingT
 
 export const metadata: Metadata = { title: "Holdings" };
 
-export default async function HoldingsPage() {
+export default async function HoldingsPage({ searchParams }: PageProps<"/holdings">) {
   const conn = await pageConn();
   if (!conn) return null;
+  const { relinked } = await searchParams;
   const all = await listHoldings(true);
   const active = all.filter((h) => h.isActive);
   const archived = all.filter((h) => !h.isActive);
@@ -31,6 +32,17 @@ export default async function HoldingsPage() {
           </LinkButton>
         }
       />
+
+      {/* DAILY-10: the daily history was priced with the old ticker, so it was cleared. */}
+      {relinked && (
+        <p className="mb-5 text-[13px] text-ink-2 bg-accent-bg/50 border border-line px-3 py-2 rounded-lg">
+          That holding now tracks a different ticker, so its daily price history was cleared — the old prices belonged to the previous instrument. Use{" "}
+          <Link href="/settings" className="underline underline-offset-2">
+            Rebuild 90-day history
+          </Link>{" "}
+          in Settings to reconstruct it.
+        </p>
+      )}
 
       {all.length === 0 ? (
         <Empty

@@ -1,6 +1,6 @@
 import { captureToday, readAttribution, readDailySeries } from "./daily";
 import { dbForProfile, type Db } from "./db";
-import { inr, inrDelta, pctDelta, todayIst } from "./format";
+import { dateShort, inr, inrDelta, pctDelta, todayIst } from "./format";
 import { readMarket, refreshMarket } from "./market";
 import { refreshAllPrices } from "./prices";
 import { getProfile, listProfiles, type Profile } from "./profiles";
@@ -47,9 +47,12 @@ export function buildDigest(db: Db, profileName: string): string {
   const day = readAttribution(db, "day", "Today", 0);
   const netWorth = readDailySeries(db, 7).at(-1)?.total ?? day.endTotal;
   const pctTxt = day.startTotal > 0 ? ` (${pctDelta((day.total / day.startTotal) * 100)})` : "";
+  // DAILY-08: the last two ledger days can be far apart (machine asleep) — name the stretch.
+  const gapDays = day.from && day.to ? Math.round((Date.parse(`${day.to}T00:00:00Z`) - Date.parse(`${day.from}T00:00:00Z`)) / 86400000) : 1;
+  const when = gapDays <= 1 ? "today" : `since ${dateShort(day.from!)}`;
   const lines: string[] = [];
   lines.push(`<b>PeaK · ${escapeHtml(profileName)}</b>`);
-  lines.push(`Net worth <b>${inr(netWorth)}</b> · today ${inrDelta(day.total)}${pctTxt}`);
+  lines.push(`Net worth <b>${inr(netWorth)}</b> · ${when} ${inrDelta(day.total)}${pctTxt}`);
   if (Math.abs(day.flows) >= 1) lines.push(`<i>${inrDelta(day.flows)} new money not counted as a gain</i>`);
   const up = day.rows.filter((r) => r.change > 0).sort((a, b) => (b.changePct ?? 0) - (a.changePct ?? 0)).slice(0, 2);
   const down = day.rows.filter((r) => r.change < 0).sort((a, b) => (a.changePct ?? 0) - (b.changePct ?? 0)).slice(0, 2);

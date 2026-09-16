@@ -28,13 +28,17 @@ export function DailyChart({ series, bench, benchLabel = "Nifty 50" }: { series:
   }
   const slice = series.slice(startIdx);
   const base = slice[0];
-  const baseBench = base ? bench[base.date] : undefined;
+  // DAILY-07: index history can start later than the ledger. Rebase on the first day it
+  // actually covers, so the line starts where real data starts rather than implying the
+  // index sat flat through months it knows nothing about.
+  const benchStart = slice.find((p) => bench[p.date] !== undefined);
+  const baseBench = benchStart ? bench[benchStart.date] : undefined;
   const rows: Row[] = slice.map((p, i) => ({
     date: p.date,
     total: p.total,
     flow: i === 0 ? 0 : p.flow,
     portfolio: base && base.index > 0 ? (p.index / base.index) * 100 : 100,
-    bench: baseBench && bench[p.date] ? (bench[p.date] / baseBench) * 100 : null,
+    bench: baseBench !== undefined && bench[p.date] !== undefined ? (bench[p.date] / baseBench) * 100 : null,
   }));
   const lastRow = rows.at(-1);
   const pf = lastRow ? lastRow.portfolio - 100 : 0;
@@ -63,6 +67,8 @@ export function DailyChart({ series, bench, benchLabel = "Nifty 50" }: { series:
             <span>
               <span className="text-ink-2">{benchLabel} </span>
               <span className={`font-semibold ${tone(bm)}`}>{pctDelta(bm)}</span>
+              {/* DAILY-07: say so when the index covers a shorter window than your own line. */}
+              {benchStart && base && benchStart.date !== base.date && <span className="text-muted"> since {dateShort(benchStart.date)}</span>}
             </span>
           )}
         </div>

@@ -26,6 +26,9 @@ function greeting(): string {
 const movePct = (a: Attribution) => (a.startTotal > 0 ? (a.total / a.startTotal) * 100 : 0);
 const flowsNote = (a: Attribution) => (Math.abs(a.flows) >= 1 ? ` · ${inrDelta(a.flows)} new money excluded` : "");
 
+/** DAILY-09: how many days a window really covers — the ledger can be younger than the range. */
+const spanDays = (a: Attribution) => (a.from && a.to ? Math.round((Date.parse(`${a.to}T00:00:00Z`) - Date.parse(`${a.from}T00:00:00Z`)) / 86400000) : 0);
+
 /** Hours since an ISO timestamp (Infinity when missing). Kept outside render for purity. */
 function hoursSince(iso: string | null): number {
   return iso ? (Date.now() - Date.parse(iso)) / 3600000 : Infinity;
@@ -86,7 +89,7 @@ export default async function TodayPage() {
 
   const seriesHigh = series.reduce<{ total: number; date: string } | null>((acc, s) => (!acc || s.total > acc.total ? { total: s.total, date: s.date } : acc), null);
   const sips = holdings.map((h) => ({ id: h.id, name: h.name, sipAmount: h.sipAmount, sipDay: h.sipDay }));
-  const alerts = buildAlerts({ today, latestMonth: p.latestMonth, holdings: p.holdings, live: hasLive ? live : null, moves: day.rows, peaks, sips, cache, seriesHigh, latestTotal: series.at(-1)?.total ?? null });
+  const alerts = buildAlerts({ today, latestMonth: p.latestMonth, holdings: p.holdings, live: hasLive ? live : null, moves: day.rows, movesFrom: day.from, peaks, sips, cache, seriesHigh, latestTotal: series.at(-1)?.total ?? null });
 
   const upcoming = sips
     .filter((s) => s.sipAmount && s.sipDay)
@@ -171,7 +174,8 @@ export default async function TodayPage() {
                 <DeltaChip value={month.total} text={pctDelta(movePct(month))} />
                 <span className="text-muted">
                   since {dateShort(month.from)}
-                  {quarter.from && quarter.from !== month.from ? ` · 90d ${pctDelta(movePct(quarter))}` : ""}
+                  {/* DAILY-09: label the span actually covered, not a flat "90d". */}
+                  {quarter.from && quarter.from !== month.from ? ` · ${spanDays(quarter)}d ${pctDelta(movePct(quarter))}` : ""}
                 </span>
               </>
             ) : (

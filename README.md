@@ -144,15 +144,29 @@ Every chart has a **Table** toggle with the exact numbers.
 ### How the numbers are defined
 
 - *Gain* = value − invested (lifetime, based on the cost basis you enter).
-- *Contribution* for a month = Δ invested; *market gain* = Δ value − Δ invested.
+- *Market gain* for a month is measured on price wherever PeaK can trust it: for a holding
+  whose units × price still reconciles with its recorded value in both months, market gain
+  is units held × the price move, and everything else — units bought, sold or corrected —
+  is *contribution*. Where there is no usable price (a bank balance, an unpriced fund, or a
+  value you typed by hand), contribution is Δ invested and market gain is Δ value − Δ invested.
 - *Contribution* treats a holding's first month as new money (its full value) and a month
   it disappears as money out, so selling into cash or starting to track an old investment
   never shows up as market gain or loss.
+- The per-holding **1 mo** column follows the same rule — market movement only — so a SIP
+  or a withdrawal never appears as performance.
+- A value of **0** means the position is closed. PeaK books it as money out at the last
+  recorded value — exactly what clearing the row does — so selling never shows up as a
+  market loss. (A holding that became worthless is therefore also recorded as money out:
+  net worth falls, but your return is left unchanged.)
+- **Archiving** a holding keeps every month you already recorded, but stops it counting
+  towards what you hold now — the same rule the daily ledger uses, so Today, the chart and
+  the digest can't disagree. Its exit is booked as money out, not a loss.
 - *XIRR* is the money-weighted return **since you started tracking**: the first snapshot's
   market value is the opening purchase, later Δ invested amounts are dated cash flows, a
   holding that disappears returns its last value, and the latest value closes the position.
-  It needs two months; until there is a year of history PeaK shows the actual return over
-  the period instead of an annualised figure.
+  It needs two months; until there is a year of history PeaK shows the plain return on the
+  money you've put in, because annualising (or de-annualising) a part-year window flatters
+  SIPs, top-ups and re-entries.
 
 ## Stack
 

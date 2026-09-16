@@ -82,7 +82,11 @@ export function buildInsights(p: Portfolio, s: Settings, live: LiveView | null):
     out.push({
       tone: p.monthMarketGain > 0 ? "good" : p.monthMarketGain < 0 ? "warn" : "neutral",
       category: "Momentum",
-      text: `Net worth moved ${inrDelta(p.monthChange)} (${pctDelta(p.monthChangePct ?? 0)}) last month${parts.length ? ` — ${parts.join(", ")}` : ""}.`,
+      // CALC-23: name the months — "last month" contradicted the tile above, which labels
+      // the same number "Aug 2026 → Sep 2026".
+      text: `Net worth moved ${inrDelta(p.monthChange)} (${pctDelta(p.monthChangePct ?? 0)}) from ${monthLabel(p.prevMonth!)} to ${monthLabel(p.latestMonth!)}${
+        parts.length ? ` — ${parts.join(", ")}` : ""
+      }.`,
     });
   }
 
@@ -101,7 +105,7 @@ export function buildInsights(p: Portfolio, s: Settings, live: LiveView | null):
         : {
             tone: p.portfolioReturnPct > 0 ? "good" : p.portfolioReturnPct < 0 ? "warn" : "neutral",
             category: "Returns",
-            text: `Since you started tracking in ${monthLabel(p.months[0])}, the portfolio has returned ${pctDelta(p.portfolioReturnPct)} after accounting for new money. An annualised XIRR appears once there's a year of history.`,
+            text: `Since you started tracking in ${monthLabel(p.months[0])}, the portfolio is ${pctDelta(p.portfolioReturnPct)} on the ${inrCompact(p.totalInvested)} you've put in. An annualised XIRR appears once there's a year of history.`,
           },
     );
   } else if (p.totalInvested > 0) {
@@ -193,17 +197,23 @@ export function buildInsights(p: Portfolio, s: Settings, live: LiveView | null):
   // ---- Allocation vs targets, or no targets yet ----
   const hasTargets = Object.keys(s.targets).length > 0;
   if (hasTargets) {
-    for (const row of byClass) {
-      const target = s.targets[row.assetClass];
+    // CALC-21: walk the classes that have a target, not only the ones already held — a
+    // class you hold none of is exactly the gap a target exists to surface.
+    for (const assetClass of ASSET_CLASSES) {
+      const target = s.targets[assetClass];
       if (target === undefined) continue;
-      const drift = row.pct - target;
+      const held = byClass.find((r) => r.assetClass === assetClass)?.pct ?? 0;
+      const drift = held - target;
       if (Math.abs(drift) >= 5) {
         out.push({
           tone: "warn",
           category: "Allocation",
-          text: `${ASSET_CLASS_LABELS[row.assetClass]} is ${pct(row.pct)} vs a ${pct(target, 0)} target (${drift > 0 ? "over" : "under"} by ${pct(
-            Math.abs(drift),
-          )}). Direct new money ${drift > 0 ? "away from" : "toward"} it to rebalance.`,
+          text:
+            held === 0
+              ? `You hold no ${ASSET_CLASS_LABELS[assetClass].toLowerCase()} against a ${pct(target, 0)} target. Direct new money toward it to rebalance.`
+              : `${ASSET_CLASS_LABELS[assetClass]} is ${pct(held)} vs a ${pct(target, 0)} target (${drift > 0 ? "over" : "under"} by ${pct(
+                  Math.abs(drift),
+                )}). Direct new money ${drift > 0 ? "away from" : "toward"} it to rebalance.`,
         });
       }
     }

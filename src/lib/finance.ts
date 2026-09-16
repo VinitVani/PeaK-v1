@@ -248,16 +248,33 @@ function emptyByClass(): Record<AssetClass, number> {
 export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Portfolio {
   const holdingById = new Map(holdings.map((h) => [h.id, h]));
 
+  // DATA-08: the daily ledger only captures active holdings, so the latest month has to
+  // agree with it — an archived holding keeps every earlier month (DATA-01) but stops
+  // counting towards what you hold now, and its exit is booked as money out, not a loss.
+  const newestMonth = entries.reduce<string | null>((m, e) => (m === null || e.month > m ? e.month : m), null);
+
   // month -> holdingId -> entry (entries for unknown holdings are ignored)
   const grid = new Map<string, Map<number, EntryRow>>();
   for (const e of entries) {
-    if (!holdingById.has(e.holdingId)) continue;
+    const meta = holdingById.get(e.holdingId);
+    if (!meta) continue;
+    if (!meta.isActive && e.month === newestMonth) continue;
     if (!grid.has(e.month)) grid.set(e.month, new Map());
     grid.get(e.month)!.set(e.holdingId, e);
   }
   const months = Array.from(grid.keys()).sort();
   const latestMonth = months.at(-1) ?? null;
   const prevMonth = months.length >= 2 ? months[months.length - 2] : null;
+
+  /**
+   * A recorded price only measures the market move while it still reconciles with the
+   * recorded value. CALC-24: the month form prefills last month's price, so a value typed
+   * by hand leaves a stale price behind — trusting it would book the whole gain as new money.
+   */
+  const reconciles = (e: EntryRow) => e.price !== null && e.units !== null && e.price > 0 && Math.abs(e.units * e.price - e.value) <= Math.max(1, e.value * 0.005);
+
+  /** Both months priced and self-consistent, so market movement = units held × price move. */
+  const priced = (a: EntryRow, b: EntryRow) => reconciles(a) && reconciles(b);
 
   const series: MonthTotals[] = [];
   for (let i = 0; i < months.length; i++) {
@@ -267,6 +284,9 @@ export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Po
     let value = 0;
     const byClass = emptyByClass();
     for (const e of rows.values()) {
+      // CALC-20: a closed position (value 0) isn't held any more, so its cost basis must not
+      // stay in "invested" — it would read as a permanent loss of everything put into it.
+      if (e.value === 0) continue;
       invested += e.invested;
       value += e.value;
       byClass[holdingById.get(e.holdingId)!.assetClass] += e.value;
@@ -278,10 +298,21 @@ export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Po
       marketGain = 0;
       for (const [id, e] of rows) {
         const pe = prevRows.get(id);
-        if (pe) {
-          const dInv = e.invested - pe.invested;
-          contribution += dInv;
-          marketGain += e.value - pe.value - dInv;
+        if (pe && e.value === 0) {
+          // CALC-20: closing a position is money out, not a market loss.
+          contribution -= pe.value;
+        } else if (pe) {
+          // Priced holdings: only the price move is market gain. Units bought, sold or
+          // corrected are contribution, even when the cost basis wasn't updated to match.
+          if (priced(pe, e)) {
+            const gain = pe.units! * (e.price! - pe.price!);
+            marketGain += gain;
+            contribution += e.value - pe.value - gain;
+          } else {
+            const dInv = e.invested - pe.invested;
+            contribution += dInv;
+            marketGain += e.value - pe.value - dInv;
+          }
         } else {
           // CALC-05: a newly tracked holding's whole value is new to the portfolio, not market gain.
           contribution += e.value;
@@ -311,8 +342,16 @@ export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Po
     let firstMonth: string | null = null;
     for (const m of months) {
       const e = grid.get(m)?.get(h.id);
-      if (e) {
-        const delta = prevEntry === null ? e.value : e.invested - prevEntry.invested;
+      // CALC-20: a value of 0 means the position is closed — the same thing clearing the row
+      // means. Book it as money out at the last recorded value; otherwise the opening
+      // outflow is never returned and the whole portfolio's XIRR collapses.
+      if (e && e.value === 0 && prevEntry) {
+        flows.push({ date: valuationDate(m), amount: prevEntry.value });
+        prevEntry = null;
+      } else if (e) {
+        // CALC-17: money in/out is the value change minus the price move on the units
+        // already held, so correcting units never looks like a return.
+        const delta = prevEntry === null ? e.value : priced(prevEntry, e) ? e.value - prevEntry.value - prevEntry.units! * (e.price! - prevEntry.price!) : e.invested - prevEntry.invested;
         if (delta !== 0) flows.push({ date: valuationDate(m), amount: -delta });
         prevEntry = e;
         tracked++;
@@ -325,11 +364,18 @@ export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Po
     if (latestEntry && latestEntry.value > 0) flows.push({ date: valuationDate(latestMonth!), amount: latestEntry.value });
     portfolioFlows.push(...flows);
 
-    if (!latestEntry) continue; // not in latest snapshot: skip from current view
+    if (!latestEntry || latestEntry.value === 0) continue; // not held any more: skip from the current view
     const prevEntryForMonth = prevMonth ? grid.get(prevMonth)?.get(h.id) : undefined;
     const gain = latestEntry.value - latestEntry.invested;
     const rate = tracked >= 2 ? xirr(flows) : null;
     const days = firstMonth ? (valuationDate(latestMonth!).getTime() - valuationDate(firstMonth).getTime()) / DAY_MS : 0;
+    // CALC-19: the month column is market movement only — a SIP, a top-up or a withdrawal
+    // is new money, exactly as the portfolio-level split treats it.
+    const monthMove = !prevEntryForMonth
+      ? null
+      : priced(prevEntryForMonth, latestEntry)
+        ? prevEntryForMonth.units! * (latestEntry.price! - prevEntryForMonth.price!)
+        : latestEntry.value - prevEntryForMonth.value - (latestEntry.invested - prevEntryForMonth.invested);
     holdingSummaries.push({
       ...h,
       invested: latestEntry.invested,
@@ -338,10 +384,12 @@ export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Po
       gainPct: latestEntry.invested > 0 ? (gain / latestEntry.invested) * 100 : null,
       weightPct: totalValue > 0 ? (latestEntry.value / totalValue) * 100 : 0,
       xirr: rate,
-      returnPct: rate === null ? null : periodReturnPct(rate, days),
+      // CALC-18: below a year, report the money actually made on what was put in.
+      // De-annualising XIRR over the calendar window overstates SIPs, top-ups and re-entries.
+      returnPct: rate === null ? null : days >= 365 ? periodReturnPct(rate, days) : latestEntry.invested > 0 ? (gain / latestEntry.invested) * 100 : null,
       annualized: days >= 365,
-      monthChange: prevEntryForMonth ? latestEntry.value - prevEntryForMonth.value : null,
-      monthChangePct: prevEntryForMonth && prevEntryForMonth.value > 0 ? ((latestEntry.value - prevEntryForMonth.value) / prevEntryForMonth.value) * 100 : null,
+      monthChange: monthMove,
+      monthChangePct: monthMove !== null && prevEntryForMonth && prevEntryForMonth.value > 0 ? (monthMove / prevEntryForMonth.value) * 100 : null,
       units: latestEntry.units,
       price: latestEntry.price,
       monthsTracked: tracked,
@@ -360,6 +408,13 @@ export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Po
   const portfolioXirr = months.length >= 2 ? xirr(portfolioFlows) : null;
   const trackedDays = months.length >= 2 ? (valuationDate(latestMonth!).getTime() - valuationDate(months[0]).getTime()) / DAY_MS : 0;
 
+  // CALC-22: a percentage needs the same holdings on both sides of the ratio. A zero-cost
+  // holding (inherited shares, ESOPs) has value but no cost basis, so counting it only in
+  // the numerator turned a flat portfolio into "+550%".
+  const costed = holdingSummaries.filter((h) => h.invested > 0);
+  const costedInvested = costed.reduce((sum, h) => sum + h.invested, 0);
+  const costedGain = costed.reduce((sum, h) => sum + (h.value - h.invested), 0);
+
   return {
     months,
     latestMonth,
@@ -369,9 +424,12 @@ export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Po
     totalInvested,
     totalValue,
     totalGain,
-    totalGainPct: totalInvested > 0 ? (totalGain / totalInvested) * 100 : null,
+    totalGainPct: costedInvested > 0 ? (costedGain / costedInvested) * 100 : null,
     portfolioXirr,
-    portfolioReturnPct: portfolioXirr === null ? null : periodReturnPct(portfolioXirr, trackedDays),
+    // CALC-18: annualised XIRR once there's a year of history; before that, the plain
+    // return on the money put in (a de-annualised rate flatters an incomplete window).
+    portfolioReturnPct:
+      portfolioXirr === null ? null : trackedDays >= 365 ? periodReturnPct(portfolioXirr, trackedDays) : totalInvested > 0 ? (totalGain / totalInvested) * 100 : null,
     xirrAnnualized: trackedDays >= 365,
     byClass,
     monthChange: prev ? totalValue - prev.value : null,

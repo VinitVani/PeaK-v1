@@ -10,6 +10,7 @@ import { IconAlert, IconArrowRight, IconBriefcase, IconCalendar, IconInfo } from
 import { RefreshPrices } from "@/components/refresh-prices";
 import { StatTile } from "@/components/stat-tile";
 import { Badge, Card, ClassDot, Delta, DeltaChip, Empty, LinkButton, PageHeader, Td, Th } from "@/components/ui";
+import { readAttribution } from "@/lib/daily";
 import { pageConn } from "@/lib/db";
 import { applyLivePrices, type HoldingSummary, type Portfolio } from "@/lib/finance";
 import { currentMonth, dateShort, inr, inrCompact, inrDelta, inrPrecise, monthLabel, pct, pctDelta, timeLabel } from "@/lib/format";
@@ -20,7 +21,7 @@ import { ASSET_CLASSES, ASSET_CLASS_LABELS, HOLDING_TYPE_LABELS, type AssetClass
 
 export const metadata: Metadata = { title: "Overview" };
 
-/** CALC-06: annualised XIRR only once there is a year of history; the actual return before that. */
+/** CALC-06 / CALC-18: annualised XIRR once there's a year of history; before that, the plain return on cost. */
 function ReturnCell({ xirr, returnPct, annualized }: { xirr: number | null; returnPct: number | null; annualized: boolean }) {
   if (xirr === null || returnPct === null) return <span className="text-muted">—</span>;
   return annualized ? (
@@ -31,7 +32,7 @@ function ReturnCell({ xirr, returnPct, annualized }: { xirr: number | null; retu
   ) : (
     <>
       {pctDelta(returnPct)}
-      <div className="text-[11.5px] font-normal text-muted">since tracking</div>
+      <div className="text-[11.5px] font-normal text-muted">on cost</div>
     </>
   );
 }
@@ -43,13 +44,16 @@ function ReturnTile({ p, totalGainPctNow }: { p: Portfolio; totalGainPctNow: num
   if (p.xirrAnnualized) {
     return <StatTile label="XIRR" value={pct(p.portfolioXirr * 100)} sub={<span className="text-muted">Annualised · since {monthLabel(p.months[0])}</span>} />;
   }
-  return <StatTile label="Return since tracking" value={pctDelta(p.portfolioReturnPct)} sub={<span className="text-muted">Since {monthLabel(p.months[0])} · XIRR after 1 year</span>} />;
+  return <StatTile label="Return since tracking" value={pctDelta(p.portfolioReturnPct)} sub={<span className="text-muted">On the money you&apos;ve put in · XIRR after 1 year</span>} />;
 }
 
 export default async function OverviewPage() {
   const conn = await pageConn();
   if (!conn) return null;
   const { db, profile } = conn;
+  // CALC-25: read the day's move from the same ledger split Today uses, so one holding can't
+  // be "+₹3K" here and "+₹2.2K" there.
+  const dayAttr = readAttribution(db, "day", "Today", 0);
   const holdings = await listHoldings();
   if (holdings.length === 0) {
     return (
@@ -104,27 +108,41 @@ export default async function OverviewPage() {
 
   const totalNow = hasLive ? live.total : p.totalValue;
   const totalGainNow = totalNow - p.totalInvested;
-  const totalGainPctNow = p.totalInvested > 0 ? (totalGainNow / p.totalInvested) * 100 : null;
 
   // Per-holding "now" values (live where available) feed every composition view.
   const valued = p.holdings.map((h) => {
     const lv = live.byHolding.get(h.id);
     return { ...h, lv, now: lv?.value ?? h.value };
   });
+  // CALC-22: the percentage counts only holdings that have a cost basis — a zero-cost
+  // holding (inherited shares, ESOPs) has value on one side of the ratio and nothing on the
+  // other, which read as "+550%".
+  const costedNow = valued.filter((h) => h.invested > 0);
+  const costedInvestedNow = costedNow.reduce((sum, h) => sum + h.invested, 0);
+  const totalGainPctNow = costedInvestedNow > 0 ? (costedNow.reduce((sum, h) => sum + (h.now - h.invested), 0) / costedInvestedNow) * 100 : null;
   // CALC-16: allocation on the same live basis as the treemap and weights.
   const allocation = ASSET_CLASSES.map((c) => {
     const value = valued.filter((h) => h.assetClass === c).reduce((s, h) => s + h.now, 0);
     return { assetClass: c, value, pct: totalNow > 0 ? (value / totalNow) * 100 : 0, target: settings.targets[c] };
-  }).filter((r) => r.value > 0);
+    // CALC-21: a class with a target but nothing in it still gets a row, so the gap is visible.
+  }).filter((r) => r.value > 0 || r.target !== undefined);
   const treemapItems: TreemapItem[] = valued
     .filter((h) => h.now > 0)
     .map((h) => ({ holdingId: h.id, name: h.name, size: h.now, assetClass: h.assetClass, pct: (h.now / totalNow) * 100 }));
   const gainRows: BarRow[] = valued
     .filter((h) => h.assetClass !== "cash" && h.invested > 0)
     .map((h) => ({ id: h.id, name: h.name, pct: ((h.now - h.invested) / h.invested) * 100, amount: h.now - h.invested, sub: inr(h.now) }));
-  const todayRows: BarRow[] = valued
-    .filter((h) => h.lv && h.lv.dayChangePct !== null)
-    .map((h) => ({ id: h.id, name: h.name, pct: h.lv!.dayChangePct!, amount: h.now - h.now / (1 + h.lv!.dayChangePct! / 100), sub: inr(h.now) }));
+  // CALC-25: prefer the ledger split (units held × the price move, new money excluded) so this
+  // card matches Today. The feed's own day change is the fallback until the ledger has two days.
+  const valuedById = new Map(valued.map((h) => [h.id, h]));
+  const todayRows: BarRow[] =
+    dayAttr.rows.length > 0
+      ? dayAttr.rows
+          .filter((r) => r.changePct !== null && valuedById.has(r.holdingId))
+          .map((r) => ({ id: r.holdingId, name: r.name, pct: r.changePct!, amount: r.change, sub: inr(valuedById.get(r.holdingId)!.now) }))
+      : valued
+          .filter((h) => h.lv && h.lv.dayChangePct !== null)
+          .map((h) => ({ id: h.id, name: h.name, pct: h.lv!.dayChangePct!, amount: h.now - h.now / (1 + h.lv!.dayChangePct! / 100), sub: inr(h.now) }));
 
   const equity = valued.filter((h) => h.assetClass === "equity");
   const equityTotal = equity.reduce((s, h) => s + h.now, 0);
@@ -310,7 +328,16 @@ export default async function OverviewPage() {
       {/* Per-holding performance */}
       <div className={`grid gap-4 mb-5 items-start ${todayRows.length > 0 ? "xl:grid-cols-2" : ""}`}>
         <HoldingBars title="Gain since purchase" subtitle="Live value vs. what you paid, per holding." rows={gainRows} amountLabel="Gain" posLabel="Above cost" negLabel="Below cost" />
-        {todayRows.length > 0 && <HoldingBars title="Today's move" subtitle="Stocks, ETFs and gold with a reported day change." rows={todayRows} amountLabel="Today" posLabel="Up today" negLabel="Down today" />}
+        {todayRows.length > 0 && (
+          <HoldingBars
+            title="Today's move"
+            subtitle={dayAttr.rows.length > 0 ? `Market movement since ${dateShort(dayAttr.from!)} — new money excluded.` : "Stocks, ETFs and gold with a reported day change."}
+            rows={todayRows}
+            amountLabel="Today"
+            posLabel="Up today"
+            negLabel="Down today"
+          />
+        )}
       </div>
 
       {/* History (needs two months) */}

@@ -12,7 +12,8 @@ export type AlertInputs = {
   latestMonth: string | null;
   holdings: HoldingSummary[];
   live: LiveView | null;
-  moves: AttrRow[]; // today's market moves per holding
+  moves: AttrRow[]; // market moves per holding, measured over the window below
+  movesFrom: string | null; // DAILY-08: the day those moves are measured from
   peaks: Map<number, PricePeak>;
   sips: SipRow[];
   cache: Map<number, LivePrice>;
@@ -87,12 +88,18 @@ export function buildAlerts(i: AlertInputs): Alert[] {
 
   // Big single-day moves (market movement only — new money never counts).
   const big = i.moves.filter((m) => m.changePct !== null && Math.abs(m.changePct) >= 2.5).sort((a, b) => Math.abs(b.changePct!) - Math.abs(a.changePct!));
+  // DAILY-08: after the machine has been off for a while the last two ledger days can be
+  // weeks apart — say which stretch the move covers instead of calling it "today".
+  const moveGap = i.movesFrom ? daysBetween(i.movesFrom, i.today) : 1;
+  const when = moveGap <= 1 ? "today" : `since ${dateShort(i.movesFrom!)}`;
   for (const m of big.slice(0, 3)) {
     const up = m.change > 0;
     (up ? good : warn).push({
       tone: up ? "good" : "warn",
-      title: `${m.name} ${up ? "jumped" : "fell"} ${pct(Math.abs(m.changePct!))} today`,
-      body: `${inrDelta(m.change)} on the day. ${up ? "Nice — but one day is noise; check the reason before acting." : "Worth a look at why; single-day drops in a fund are usually market-wide."}`,
+      title: `${m.name} ${up ? "jumped" : "fell"} ${pct(Math.abs(m.changePct!))} ${when}`,
+      body: `${inrDelta(m.change)} ${moveGap <= 1 ? "on the day" : `over ${moveGap} days`}. ${
+        up ? "Nice — but a short stretch is noise; check the reason before acting." : "Worth a look at why; drops in a fund are usually market-wide."
+      }`,
     });
   }
 
