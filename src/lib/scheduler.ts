@@ -3,6 +3,7 @@ import { dbForProfile, type Db } from "./db";
 import { dateShort, inr, inrDelta, pctDelta, todayIst } from "./format";
 import { readMarket, refreshMarket } from "./market";
 import { refreshAllPrices } from "./prices";
+import { refreshLookThrough } from "./fund-portfolios";
 import { getProfile, listProfiles, type Profile } from "./profiles";
 import { isValidTime, readMeta, readSettings, writeMeta } from "./settings";
 import { escapeHtml, sendTelegram } from "./telegram";
@@ -23,6 +24,11 @@ export async function runDaily(profile: Profile, { digest = true }: { digest?: b
     await refreshMarket(db);
   } catch {
     /* market tiles are optional */
+  }
+  try {
+    await refreshLookThrough(db); // only fetches portfolios older than a week
+  } catch {
+    /* look-through is optional */
   }
   const { total } = await captureToday(db);
   writeMeta(db, "lastDailyRun", todayIst());

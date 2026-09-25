@@ -4,6 +4,7 @@ import { Button, Card, Field, FormSection, PageHeader } from "@/components/ui";
 import { rebuildHistory, saveSettings, sendTestDigest } from "@/lib/actions";
 import { dailyRowCount } from "@/lib/daily";
 import { pageConn } from "@/lib/db";
+import { DEFAULT_OLLAMA_URL, SUGGESTED_MODEL, ollamaStatus } from "@/lib/ollama";
 import { readMeta, readSettings } from "@/lib/settings";
 import { ASSET_CLASSES, ASSET_CLASS_LABELS } from "@/lib/types";
 
@@ -14,6 +15,7 @@ const ERRORS: Record<string, string> = {
   "targets-sum": "Your targets add up to more than 100%. Lower some of them and save again.",
   expenses: "Monthly expenses must be a positive number.",
   time: "Pick a valid daily time between 00:00 and 23:59.",
+  ai: "The Ollama address must be an http(s) URL, for example http://localhost:11434.",
 };
 
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
@@ -25,6 +27,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
   const dailyRows = dailyRowCount(db);
   const targetTotal = Object.values(s.targets).reduce((a, b) => a + (b ?? 0), 0);
   const error = typeof err === "string" ? ERRORS[err] : undefined;
+  const aiStatus = await ollamaStatus(s.ai?.baseUrl ?? DEFAULT_OLLAMA_URL, 4000);
 
   // SEC-10: the URL carries only a fixed code; details come from the server.
   const tgMsg =
@@ -102,6 +105,25 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
               </label>
             )}
             <p className="text-[12px] text-muted">The token is stored only in this profile&apos;s local database and used solely to call api.telegram.org.</p>
+          </FormSection>
+
+          <FormSection title="Monthly review (local AI)" description="A model running on this Mac through Ollama writes a short monthly review from PeaK's own numbers. Nothing is sent to the internet.">
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field label="Ollama address" hint={aiStatus.ok ? `Running · ${aiStatus.models.length} model${aiStatus.models.length === 1 ? "" : "s"} available` : `${aiStatus.reason}. Install it from ollama.com, then run: ollama pull ${SUGGESTED_MODEL}`}>
+                <input name="aiBaseUrl" defaultValue={s.ai?.baseUrl ?? DEFAULT_OLLAMA_URL} placeholder={DEFAULT_OLLAMA_URL} autoComplete="off" />
+              </Field>
+              <Field label="Model" hint={`Leave blank to turn the review off. Suggested: ${SUGGESTED_MODEL}`}>
+                <input name="aiModel" list="ollama-models" defaultValue={s.ai?.model ?? ""} placeholder={SUGGESTED_MODEL} autoComplete="off" />
+                {aiStatus.ok && (
+                  <datalist id="ollama-models">
+                    {aiStatus.models.map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                )}
+              </Field>
+            </div>
+            <p className="text-[12px] text-muted">The model only receives the same numbers Overview shows — you can inspect them under every review — and every figure it writes back is checked against them.</p>
           </FormSection>
 
           <div className="pt-6 flex flex-wrap gap-2">

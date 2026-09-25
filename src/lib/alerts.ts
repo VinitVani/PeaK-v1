@@ -1,9 +1,21 @@
-import type { AttrRow, PricePeak } from "./daily";
+import type { PricePeak } from "./daily";
 import type { HoldingSummary, LiveView } from "./finance";
-import { addDaysIso, currentMonth, dateShort, inr, inrCompact, inrDelta, inrPrecise, monthLabel, ordinal, pct, pctDelta } from "./format";
+import { addDaysIso, currentMonth, dateShort, inr, inrCompact, inrPrecise, monthLabel, ordinal, pct, pctDelta } from "./format";
 import type { LivePrice } from "./types";
 
 export type Alert = { tone: "warn" | "good" | "neutral"; title: string; body: string; href?: string };
+
+/** A holding's latest market move; `when` is ready to print ("today", "on 24 Sep", "since 12 Sep"). */
+export type HoldingMove = { holdingId: number; name: string; change: number; changePct: number | null; when: string };
+
+/**
+ * House rules for holding alerts. What matters is rupees, not percent: a 2% dip in a ₹5L
+ * fund outweighs a 50% drop in a ₹2,000 stock. A holding is only raised when the money at
+ * stake clears the floor, and holding alerts are ranked by that amount.
+ */
+export const ALERT_RULES = { floorPct: 0.2, minFloor: 1_000, drawdownPct: 5, lossVsCostPct: 5 } as const;
+
+export const alertFloor = (netWorth: number) => Math.max(ALERT_RULES.minFloor, (netWorth * ALERT_RULES.floorPct) / 100);
 
 export type SipRow = { id: number; name: string; sipAmount: number | null; sipDay: number | null };
 
@@ -12,8 +24,8 @@ export type AlertInputs = {
   latestMonth: string | null;
   holdings: HoldingSummary[];
   live: LiveView | null;
-  moves: AttrRow[]; // market moves per holding, measured over the window below
-  movesFrom: string | null; // DAILY-08: the day those moves are measured from
+  moves: HoldingMove[]; // each holding's latest one-day market move (new money excluded)
+  netWorth: number;
   peaks: Map<number, PricePeak>;
   sips: SipRow[];
   cache: Map<number, LivePrice>;
@@ -86,52 +98,87 @@ export function buildAlerts(i: AlertInputs): Alert[] {
     });
   }
 
-  // Big single-day moves (market movement only — new money never counts).
-  const big = i.moves.filter((m) => m.changePct !== null && Math.abs(m.changePct) >= 2.5).sort((a, b) => Math.abs(b.changePct!) - Math.abs(a.changePct!));
-  // DAILY-08: after the machine has been off for a while the last two ledger days can be
-  // weeks apart — say which stretch the move covers instead of calling it "today".
-  const moveGap = i.movesFrom ? daysBetween(i.movesFrom, i.today) : 1;
-  const when = moveGap <= 1 ? "today" : `since ${dateShort(i.movesFrom!)}`;
-  for (const m of big.slice(0, 3)) {
+  // ---- Holding alerts, ranked by money at stake ----
+  const floor = alertFloor(i.netWorth);
+  type Hit = { holdingId: number; impact: number; alert: Alert; short: string };
+  const hits: Hit[] = [];
+  const byId = new Map(i.holdings.map((h) => [h.id, h]));
+  const nowValue = (h: HoldingSummary) => i.live?.byHolding.get(h.id)?.value ?? h.value;
+
+  // Latest one-day moves (funds by their NAV date).
+  for (const m of i.moves) {
+    if (Math.abs(m.change) < floor) continue;
     const up = m.change > 0;
-    (up ? good : warn).push({
-      tone: up ? "good" : "warn",
-      title: `${m.name} ${up ? "jumped" : "fell"} ${pct(Math.abs(m.changePct!))} ${when}`,
-      body: `${inrDelta(m.change)} ${moveGap <= 1 ? "on the day" : `over ${moveGap} days`}. ${
-        up ? "Nice — but a short stretch is noise; check the reason before acting." : "Worth a look at why; drops in a fund are usually market-wide."
-      }`,
+    const pctText = m.changePct === null ? "" : ` ${pct(Math.abs(m.changePct))}`;
+    hits.push({
+      holdingId: m.holdingId,
+      impact: Math.abs(m.change),
+      short: `${up ? "up" : "down"}${pctText} ${m.when}`,
+      alert: {
+        tone: up ? "good" : "warn",
+        title: `${m.name} ${up ? "gained" : "lost"} ${inr(Math.abs(m.change))} ${m.when}`,
+        body: `${m.changePct === null ? "" : `${pctDelta(m.changePct)} on a ${inrCompact(Math.abs(m.change / (m.changePct / 100)))} holding. `}${
+          up ? "A single day is noise; don't chase it." : "One day is usually market-wide noise — check whether the index fell too before acting."
+        }`,
+      },
     });
   }
 
-  // Drawdowns from the 90-day peak price (CALC-03).
-  const byId = new Map(i.holdings.map((h) => [h.id, h]));
+  // Drawdowns from the 90-day peak price (CALC-03), in rupees.
   for (const [id, p] of i.peaks) {
-    if (p.peakPrice <= 0) continue;
-    const dd = (p.latestPrice - p.peakPrice) / p.peakPrice;
     const h = byId.get(id);
-    if (h && dd <= -0.1) {
-      warn.push({
+    if (!h || p.peakPrice <= 0) continue;
+    const dd = (p.peakPrice - p.latestPrice) / p.peakPrice;
+    const lost = (nowValue(h) * dd) / (1 - dd); // value at the peak − value now
+    if (dd * 100 < ALERT_RULES.drawdownPct || lost < floor) continue;
+    hits.push({
+      holdingId: id,
+      impact: lost,
+      short: `${pct(dd * 100, 0)} below its 90-day high`,
+      alert: {
         tone: "warn",
-        title: `${h.name} is ${pct(Math.abs(dd) * 100, 0)} below its 90-day high`,
+        title: `${h.name} is ${inr(lost)} below its 90-day high (−${pct(dd * 100, 0)})`,
         body: `Price peaked at ${inrPrecise(p.peakPrice)} on ${dateShort(p.peakDate)}; now ${inrPrecise(p.latestPrice)}. If the thesis hasn't changed, drawdowns are when SIPs buy cheaper.`, // FMT-07
-      });
-    }
+      },
+    });
   }
+
+  // Losses vs cost (live), in rupees.
+  for (const h of i.holdings) {
+    if (h.assetClass === "cash" || h.invested <= 0) continue;
+    const loss = h.invested - nowValue(h);
+    if ((loss / h.invested) * 100 < ALERT_RULES.lossVsCostPct || loss < floor) continue;
+    hits.push({
+      holdingId: h.id,
+      impact: loss,
+      short: `${pctDelta((-loss / h.invested) * 100)} vs cost`,
+      alert: {
+        tone: "warn",
+        title: `${h.name} is ${inr(loss)} below what you invested (${pctDelta((-loss / h.invested) * 100)})`,
+        body: `${inr(h.invested)} in, ${inr(nowValue(h))} now. Decide deliberately: average down, hold, or harvest the loss against gains elsewhere.`,
+        href: `/holdings/${h.id}/edit`,
+      },
+    });
+  }
+
+  // One alert per holding — its biggest — with the other signals folded into the body.
+  const byHolding = new Map<number, Hit[]>();
+  for (const hit of hits) byHolding.set(hit.holdingId, [...(byHolding.get(hit.holdingId) ?? []), hit]);
+  const ranked = Array.from(byHolding.values())
+    .map((list) => {
+      list.sort((a, b) => b.impact - a.impact);
+      const [top, ...rest] = list;
+      return { ...top, alert: rest.length ? { ...top.alert, body: `${top.alert.body} Also ${rest.map((r) => r.short).join("; ")}.` } : top.alert };
+    })
+    .sort((a, b) => b.impact - a.impact);
+  const holdingAlerts = ranked.map((r) => r.alert); // biggest rupee change first, gains and losses alike
 
   // Net-worth high.
   if (i.seriesHigh && i.latestTotal !== null && i.latestTotal >= i.seriesHigh.total && i.seriesHigh.date === i.today) {
     good.push({ tone: "good", title: "New 90-day high for your net worth", body: `${inr(i.latestTotal)} today — the highest in the last three months.` });
   }
 
-  // Deep losses vs cost (live).
-  for (const h of i.holdings) {
-    if (h.assetClass === "cash" || h.invested <= 0) continue;
-    const now = i.live?.byHolding.get(h.id)?.value ?? h.value;
-    const g = (now - h.invested) / h.invested;
-    if (g <= -0.2) {
-      neutral.push({ tone: "neutral", title: `${h.name} is ${pctDelta(g * 100)} vs cost`, body: `${inrDelta(now - h.invested)}. Decide deliberately: average down, hold, or harvest the loss against gains elsewhere.`, href: `/holdings/${h.id}/edit` });
-    }
-  }
-
-  return [...warn, ...good, ...neutral].slice(0, 8);
+  // Strictly by money: holding alerts from the biggest rupee change to the smallest, then the
+  // alerts that carry no amount of change (overdue update, stale prices, SIPs, milestones).
+  return [...holdingAlerts, ...warn, ...good, ...neutral].slice(0, 8);
 }

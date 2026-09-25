@@ -114,9 +114,11 @@ export type Settings = {
   telegram: { botToken: string; chatId: string } | null;
   // Local time (IST, "HH:MM") at which the daily capture + digest runs.
   dailyTime: string;
+  // Local model (Ollama) that writes the monthly review; null = not set up.
+  ai: { baseUrl: string; model: string } | null;
 };
 
-export const DEFAULT_SETTINGS: Settings = { targets: {}, monthlyExpenses: null, telegram: null, dailyTime: "18:30" };
+export const DEFAULT_SETTINGS: Settings = { targets: {}, monthlyExpenses: null, telegram: null, dailyTime: "18:30", ai: null };
 
 /** Index / commodity quotes shown on the Today page. Order = display order. */
 export const MARKET_SYMBOLS: { symbol: string; label: string; kind: "index" | "gold" | "fx" }[] = [

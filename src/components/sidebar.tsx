@@ -4,14 +4,16 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { lockAction, signOutAction } from "@/lib/actions";
 import type { PublicProfile } from "@/lib/profiles";
-import { IconBriefcase, IconCalendar, IconDashboard, IconLock, IconSettings, IconSun, Logo } from "./icons";
+import { IconBriefcase, IconCalendar, IconDashboard, IconLayers, IconLock, IconSettings, IconSparkles, IconSun, Logo } from "./icons";
 import { ProfileSwitcher } from "./profile-switcher";
 
 const LINKS = [
   { href: "/", label: "Today", Icon: IconSun },
   { href: "/overview", label: "Overview", Icon: IconDashboard },
   { href: "/holdings", label: "Holdings", Icon: IconBriefcase },
+  { href: "/exposure", label: "Look-through", Icon: IconLayers },
   { href: "/snapshots", label: "Monthly updates", Icon: IconCalendar },
+  { href: "/review", label: "Review", Icon: IconSparkles },
   { href: "/settings", label: "Settings", Icon: IconSettings },
 ] as const;
 

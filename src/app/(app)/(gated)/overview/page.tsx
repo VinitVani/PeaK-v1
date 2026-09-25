@@ -12,7 +12,7 @@ import { StatTile } from "@/components/stat-tile";
 import { Badge, Card, ClassDot, Delta, DeltaChip, Empty, LinkButton, PageHeader, Td, Th } from "@/components/ui";
 import { readAttribution } from "@/lib/daily";
 import { pageConn } from "@/lib/db";
-import { applyLivePrices, type HoldingSummary, type Portfolio } from "@/lib/finance";
+import { applyLivePrices, dayMoveLabel, type HoldingSummary, type Portfolio } from "@/lib/finance";
 import { currentMonth, dateShort, inr, inrCompact, inrDelta, inrPrecise, monthLabel, pct, pctDelta, timeLabel } from "@/lib/format";
 import { buildInsights, PASSIVE_RE, type Insight } from "@/lib/insights";
 import { lastFetchedAt, readPriceCache } from "@/lib/prices";
@@ -132,17 +132,18 @@ export default async function OverviewPage() {
   const gainRows: BarRow[] = valued
     .filter((h) => h.assetClass !== "cash" && h.invested > 0)
     .map((h) => ({ id: h.id, name: h.name, pct: ((h.now - h.invested) / h.invested) * 100, amount: h.now - h.invested, sub: inr(h.now) }));
-  // CALC-25: prefer the ledger split (units held × the price move, new money excluded) so this
-  // card matches Today. The feed's own day change is the fallback until the ledger has two days.
+  // CALC-25: same basis as Today's "Latest move" — each priced holding's own last one-day
+  // move (fund NAVs included). The ledger split is the fallback for unpriced portfolios.
   const valuedById = new Map(valued.map((h) => [h.id, h]));
+  const liveRows = valued
+    .filter((h) => h.lv && h.lv.dayChangePct !== null)
+    .map((h) => ({ id: h.id, name: h.name, pct: h.lv!.dayChangePct!, amount: h.now - h.now / (1 + h.lv!.dayChangePct! / 100), sub: inr(h.now) }));
   const todayRows: BarRow[] =
-    dayAttr.rows.length > 0
-      ? dayAttr.rows
+    liveRows.length > 0
+      ? liveRows
+      : dayAttr.rows
           .filter((r) => r.changePct !== null && valuedById.has(r.holdingId))
-          .map((r) => ({ id: r.holdingId, name: r.name, pct: r.changePct!, amount: r.change, sub: inr(valuedById.get(r.holdingId)!.now) }))
-      : valued
-          .filter((h) => h.lv && h.lv.dayChangePct !== null)
-          .map((h) => ({ id: h.id, name: h.name, pct: h.lv!.dayChangePct!, amount: h.now - h.now / (1 + h.lv!.dayChangePct! / 100), sub: inr(h.now) }));
+          .map((r) => ({ id: r.holdingId, name: r.name, pct: r.changePct!, amount: r.change, sub: inr(valuedById.get(r.holdingId)!.now) }));
 
   const equity = valued.filter((h) => h.assetClass === "equity");
   const equityTotal = equity.reduce((s, h) => s + h.now, 0);
@@ -270,12 +271,12 @@ export default async function OverviewPage() {
           />
         ) : live.dayChange !== null ? (
           <StatTile
-            label="Today"
+            label="Latest move"
             value={inrDelta(live.dayChange)}
             sub={
               <>
                 <DeltaChip value={live.dayChangePct} text={pctDelta(live.dayChangePct ?? 0)} />
-                <span className="text-muted">listed holdings · {pct((live.dayCoveredValue / totalNow) * 100, 0)} of portfolio</span>
+                <span className="text-muted">{dayMoveLabel(live)}</span>
               </>
             }
           />
@@ -330,8 +331,8 @@ export default async function OverviewPage() {
         <HoldingBars title="Gain since purchase" subtitle="Live value vs. what you paid, per holding." rows={gainRows} amountLabel="Gain" posLabel="Above cost" negLabel="Below cost" />
         {todayRows.length > 0 && (
           <HoldingBars
-            title="Today's move"
-            subtitle={dayAttr.rows.length > 0 ? `Market movement since ${dateShort(dayAttr.from!)} — new money excluded.` : "Stocks, ETFs and gold with a reported day change."}
+            title="Latest move"
+            subtitle={liveRows.length > 0 ? `${dayMoveLabel(live)} — each holding's last one-day price move.` : `Market movement since ${dateShort(dayAttr.from!)} — new money excluded.`}
             rows={todayRows}
             amountLabel="Today"
             posLabel="Up today"
@@ -515,7 +516,7 @@ function GroupRows({
                     <div className="text-[11.5px] text-muted">
                       {inrPrecise(lv.price)}
                       {lv.priceDate ? ` · ${dateShort(lv.priceDate)}` : ""}
-                      {lv.stale ? " · last good price" : lv.dayChangePct !== null ? ` · today ${pctDelta(lv.dayChangePct)}` : ""}
+                      {lv.stale ? " · last good price" : lv.dayChangePct !== null ? ` · day ${pctDelta(lv.dayChangePct)}` : ""}
                     </div>
                   </>
                 ) : linkedIds.has(h.id) ? (

@@ -1,4 +1,5 @@
 import type { HoldingSummary, LiveView, Portfolio } from "./finance";
+import { dayMoveLabel } from "./finance";
 import { inrCompact, inrDelta, monthLabel, pct, pctDelta } from "./format";
 import { ASSET_CLASSES, ASSET_CLASS_LABELS, type AssetClass, type Settings } from "./types";
 
@@ -11,7 +12,7 @@ type Valued = HoldingSummary & { now: number; nowGain: number; nowGainPct: numbe
 // Name patterns that identify products tracking the same thing. Two holdings in
 // one bucket are very likely overlapping exposure. `exclude` removes blends that only
 // partly share the exposure (CALC-15: a "Large & Midcap" fund isn't a mid-cap fund).
-const OVERLAP_BUCKETS: { key: string; label: string; re: RegExp; exclude?: RegExp }[] = [
+export const OVERLAP_BUCKETS: { key: string; label: string; re: RegExp; exclude?: RegExp }[] = [
   { key: "nifty50", label: "the Nifty 50", re: /nifty\s?50\b|nifty50|sensex|\bn50\b/i, exclude: /next\s?50/i },
   { key: "nifty-next", label: "the Nifty Next 50 / Nifty 100", re: /next\s?50|nifty\s?100\b/i },
   { key: "midcap", label: "mid caps", re: /mid\s?-?cap/i, exclude: /large\s*(&|and|\+)?\s*mid|multi\s?-?cap|flexi\s?-?cap|mid\s*(&|and|\+)\s*small/i },
@@ -50,16 +51,15 @@ export function buildInsights(p: Portfolio, s: Settings, live: LiveView | null):
     return { assetClass: c, value, pct: share(value) };
   }).filter((r) => r.value > 0);
 
-  // ---- Today (stocks / ETFs / gold with a reported day move) ----
+  // ---- Latest move (stocks / ETFs / gold vs previous close, funds latest NAV vs previous) ----
   if (live && live.dayChange !== null && live.dayCoveredValue > 0) {
     const movers = vals.filter((h) => h.dayPct !== null);
     const best = movers.reduce((a, b) => (b.dayPct! > a.dayPct! ? b : a));
     const worst = movers.reduce((a, b) => (b.dayPct! < a.dayPct! ? b : a));
-    const covered = pct((live.dayCoveredValue / total) * 100, 0);
     out.push({
       tone: live.dayChange > 0 ? "good" : live.dayChange < 0 ? "warn" : "neutral",
       category: "Today",
-      text: `Your listed holdings (${covered} of the portfolio) moved ${inrDelta(live.dayChange)} (${pctDelta(live.dayChangePct ?? 0)}) today${
+      text: `Latest move (${dayMoveLabel(live)}): ${inrDelta(live.dayChange)} (${pctDelta(live.dayChangePct ?? 0)})${
         movers.length > 1 && best.id !== worst.id ? ` — led by ${best.name} (${pctDelta(best.dayPct!)}), dragged by ${worst.name} (${pctDelta(worst.dayPct!)})` : ""
       }.`,
     });

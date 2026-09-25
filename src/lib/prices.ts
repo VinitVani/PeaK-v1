@@ -72,12 +72,20 @@ const mfDate = (ddmmyyyy: string) => {
   return `${y}-${m}-${d}`;
 };
 
+/**
+ * Latest NAV plus its move vs the NAV before it. A NAV is published once a day (evening),
+ * so this is the fund's most recent one-day move, dated by `priceDate` — often yesterday.
+ * The last two weeks are fetched so holidays and long weekends still have a previous NAV.
+ */
 export async function fetchMfNav(schemeCode: string): Promise<Quote> {
-  const j = await getJson<MfLatest>(`https://api.mfapi.in/mf/${encodeURIComponent(schemeCode)}/latest`);
-  const row = j.data?.[0];
+  const since = new Date(Date.now() - 14 * 86400000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const j = await getJson<MfLatest>(`https://api.mfapi.in/mf/${encodeURIComponent(schemeCode)}?startDate=${since}`);
+  const [row, prevRow] = j.data ?? []; // newest first
   const nav = row ? Number(row.nav) : NaN;
   if (!Number.isFinite(nav) || nav <= 0) throw new Error("No NAV returned for this scheme code");
-  return { price: nav, priceDate: mfDate(row!.date), dayChangePct: null, name: j.meta?.scheme_name };
+  const prev = prevRow ? Number(prevRow.nav) : NaN;
+  const dayChangePct = Number.isFinite(prev) && prev > 0 ? ((nav - prev) / prev) * 100 : null;
+  return { price: nav, priceDate: mfDate(row.date), dayChangePct, name: j.meta?.scheme_name };
 }
 
 /** Last `days` calendar days of NAVs, oldest first. */

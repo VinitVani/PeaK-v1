@@ -42,7 +42,9 @@ To keep the demo *and* track real money, create a second profile for yourself.
   device can't lock you out of your usual browser.
 - **Recovery.** If `auth.json` or `profiles.json` is damaged, PeaK restores it from its
   `.bak`; if both are unreadable it refuses to start rather than guessing. Forgot the
-  password? Stop the app, delete `data/auth.json` (and `.bak`) and sign up again. Forgot a
+  password? Click **Forgot password?** on the sign-in page: PeaK writes a one-time code
+  (with your username) to `data/password-reset.txt` and the server terminal, valid 15
+  minutes. Entering it sets a new password and signs out every other browser. Forgot a
   PIN? Remove `pinHash`/`pinSalt` for that profile in `data/profiles.json`; you'll be
   asked to set a new one.
 - This is a lock for a personal machine / home network, not hardened for the public
@@ -60,12 +62,18 @@ The home screen is a daily briefing, not a monthly report:
   holdings are reported separately as *new money*, never as gains or losses.
 - **You vs. Nifty 50** — a daily performance index (unaffected by new money) against the
   index, rebased to 100, with 1W/1M/3M. The Nifty history keeps updating with each capture.
-- **Needs attention** — overdue monthly update, stale prices, SIPs due this week, big
-  single-day moves, holdings 10%+ below their 90-day high, deep losses vs cost.
+- **Needs attention** — holdings ranked strictly by **rupees changed**, biggest first
+  (gains and losses alike), then overdue monthly update, stale prices and SIPs due this
+  week. Holding checks: latest one-day move (funds by NAV date), drop
+  from the 90-day high, loss vs cost. A holding only appears when the amount is at least
+  0.2% of net worth (min ₹1,000) — a 2% dip in a ₹5L fund outranks a 50% drop in a ₹2,000
+  stock. One alert per holding; its other signals are folded in.
 - **Market pulse** — Nifty 50, Sensex, Nifty Midcap 100, gold ₹/g, USD/INR.
-- **What moved your portfolio** — each holding's rupee contribution to the market change
-  over Today / 1W / 1M / 3M, ranked, with the split by asset class, the new money excluded,
-  and a table view. This is the "why", not just the "how much".
+- **Click any top tile** (Net worth, Latest move, This week, This month) to see what every
+  holding contributed to that number — stocks, funds, ETFs, gold, and the bank/FDs that
+  didn't move — ranked, split by asset class, new money excluded, with a table view.
+  Net worth shows gain since purchase; Latest move shows each holding's last one-day move
+  (funds by NAV date).
 - **Up next** (SIP calendar from the SIP amount/day on each holding) and a
   **check-in streak**.
 
@@ -167,6 +175,50 @@ Every chart has a **Table** toggle with the exact numbers.
   It needs two months; until there is a year of history PeaK shows the plain return on the
   money you've put in, because annualising (or de-annualising) a part-year window flatters
   SIPs, top-ups and re-entries.
+
+## Look-through: what you actually own
+
+**Look-through** splits every fund into what it holds and adds it all up, so you see
+"ICICI Bank: ₹1L, 2% of everything" rather than "HDFC Flexi Cap: 10%". One line per
+company, however many funds (and your direct shares) hold it; a company's bonds are shown
+separately from its shares. Click a line to see which holdings it comes through; open a
+fund under *Inside each fund* for its complete list with % of the fund and your rupees.
+
+- Portfolios come from Groww's fund pages and are **month-end** (funds disclose monthly);
+  values are today's. They refresh weekly with the daily job, or via *Refresh fund portfolios*.
+- Funds are matched by **AMFI scheme code**, shares by **NSE/BSE ticker** — link them on the
+  Holdings page. A fund held inside a fund is split one level down.
+- Anything that can't be split exactly — bank, FD, PPF, EPF, NPS, gold, ETFs (their
+  portfolios aren't published), or a fund PeaK can't match — stays as one line. You can link
+  an unmatched fund by pasting its groww.in page.
+
+## Monthly review (local AI)
+
+**Review** asks a model running *on your Mac* — through [Ollama](https://ollama.com) — to
+write a short monthly review: where you stand against your targets, what changed, two to
+four concrete actions with amounts, and what to watch. Nothing is sent to the internet.
+
+How it stays honest:
+
+- **PeaK does the arithmetic, the model does the words.** The model is handed a fixed
+  *facts pack* (mix vs targets with rupee gaps, cash runway against a 6-month buffer, a
+  deployment plan split into tranches, SIPs, winners and losers vs cost, dust positions
+  under 1%, duplicated exposures, data gaps) and is told to copy figures from it verbatim.
+- **Judgement lives in the code, not the model.** A *materiality floor* — ₹10,000 or 1% of
+  net worth, whichever is larger — keeps trivial moves out of the actions; the deployment
+  plan is ordered biggest first; and what deserves watching is ranked by PeaK (real losses,
+  then duplicated exposure, then missing data, then dust) rather than left to the model.
+- **Every figure is checked.** Any rupee amount or percentage in the review that isn't in
+  the facts pack is highlighted as *unverified* — the model's own arithmetic, not PeaK's.
+- **Every review is auditable.** "What this review was based on" shows the exact facts the
+  model saw. Reviews are kept per month, so you can look back at what you decided.
+- **It never predicts and never tips.** The prompt forbids price or return predictions and
+  naming any stock or fund that isn't already in your portfolio.
+
+Setup: install Ollama, run `ollama pull qwen2.5:7b` (≈4.7 GB; any chat model works, a
+7–8B model suits a 16 GB Mac), then pick the model under **Settings → Monthly review**.
+Writing a review takes 20–90 seconds on Apple Silicon. Leave the model blank to turn the
+feature off.
 
 ## Stack
 

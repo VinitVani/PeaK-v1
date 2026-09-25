@@ -73,11 +73,47 @@ CREATE TABLE IF NOT EXISTS market_history (
 CREATE TABLE IF NOT EXISTS checkins (
   date TEXT PRIMARY KEY
 );
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  month TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  model TEXT NOT NULL,
+  facts TEXT NOT NULL,
+  output TEXT NOT NULL,
+  actions TEXT NOT NULL,
+  unverified TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL
+);
+-- Look-through: which Groww fund/stock each holding maps to, and each fund's portfolio.
+--   key: 'mf:<AMFI scheme code>' | 'ticker:<NSE/BSE symbol>' | 'fof:<normalised fund name>'
+--   kind: 'scheme' | 'stock' | 'etf' | 'none' (not matched — the holding stays whole)
+--   method: 'code' | 'symbol' | 'name' | 'manual' | 'none'
+CREATE TABLE IF NOT EXISTS lookthrough_links (
+  key TEXT PRIMARY KEY,
+  target TEXT,
+  kind TEXT NOT NULL,
+  name TEXT,
+  isin TEXT,
+  method TEXT NOT NULL,
+  checked_at TEXT NOT NULL,
+  error TEXT
+);
+CREATE TABLE IF NOT EXISTS fund_portfolios (
+  groww_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  as_of TEXT,
+  rows TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  success_at TEXT,
+  error TEXT
+);
 `;
 
 // Bump whenever DDL or the column checks below change, so connections cached
 // across dev HMR reloads get re-migrated instead of reusing a stale schema.
-export const SCHEMA_VERSION = 4;
+// v5 — the reviews table (created by the DDL above; the bump re-runs it on cached connections).
+// v6 — lookthrough_links + fund_portfolios (fund look-through).
+export const SCHEMA_VERSION = 6;
 
 const hasColumn = (sqlite, table, column) =>
   sqlite.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);

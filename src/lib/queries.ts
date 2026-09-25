@@ -1,5 +1,5 @@
 import { asc, desc, eq } from "drizzle-orm";
-import { activeDb, holdings, snapshots, snapshotEntries } from "./db";
+import { activeDb, holdings, snapshots, snapshotEntries, type Db } from "./db";
 import { readSettings } from "./settings";
 import { buildPortfolio, type EntryRow, type HoldingMeta, type Portfolio } from "./finance";
 import { type AssetClass, type HoldingType, type Settings } from "./types";
@@ -50,7 +50,11 @@ export async function getSettings(): Promise<Settings> {
 }
 
 export async function getPortfolio(): Promise<Portfolio> {
-  const db = await activeDb();
+  return portfolioFor(await activeDb());
+}
+
+/** The portfolio for a specific database handle — for code that runs outside a request. */
+export function portfolioFor(db: Db): Portfolio {
   const hs: HoldingMeta[] = db
     .select()
     .from(holdings)

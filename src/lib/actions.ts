@@ -19,7 +19,9 @@ import {
   readSession,
   recordFailure,
   rememberDevice,
+  requestPasswordReset,
   requiresPin,
+  resetPassword,
   startSession,
   unlock,
   verifyAccount,
@@ -28,6 +30,9 @@ import {
 import { backfillHistory, captureToday, checkIn, clearHoldingHistory, clearMonthHistory } from "./daily";
 import { actionConn, closeDb, dbForProfile, holdings, snapshots, snapshotEntries } from "./db";
 import { seedDemo } from "./db/seed-demo.mjs";
+import { DEFAULT_OLLAMA_URL } from "./ollama";
+import { generateReview } from "./review";
+import { clearManualLink, parseGrowwUrl, refreshLookThrough, setManualLink } from "./fund-portfolios";
 import { currentMonth, isValidMonth } from "./format";
 import { INDIAN_TICKER_RE, clearPriceCache } from "./prices";
 import {
@@ -318,7 +323,14 @@ export async function saveSettings(fd: FormData) {
   const chatId = str(fd, "telegramChat");
   const telegram = fd.get("telegramRemove") === "on" ? null : botToken && chatId ? { botToken, chatId } : null;
 
-  writeSettings(db, { targets, monthlyExpenses: okOrNull(expenses), telegram, dailyTime });
+  // Local model for the monthly review. A blank model turns it off; the address must be a
+  // real http(s) URL because the portfolio facts are posted to it.
+  const aiModel = str(fd, "aiModel").trim();
+  const aiBaseUrl = (str(fd, "aiBaseUrl").trim() || DEFAULT_OLLAMA_URL).replace(/\/+$/, "");
+  if (aiModel && !/^https?:\/\/[^\s/]+/.test(aiBaseUrl)) redirect("/settings?err=ai");
+  const ai = aiModel ? { baseUrl: aiBaseUrl, model: aiModel } : null;
+
+  writeSettings(db, { targets, monthlyExpenses: okOrNull(expenses), telegram, dailyTime, ai });
   revalidateAll();
   redirect("/settings?saved=1");
 }
@@ -352,6 +364,66 @@ export async function checkInAction(profileId: string) {
   if (profile.id !== profileId) return; // switched in another tab — don't record for the wrong profile
   checkIn(db);
   revalidateAll();
+}
+
+// ---------- Monthly review ----------
+
+export type ReviewState = { error: string | null };
+
+/** Asks the local model for this month's review. Slow (a local model), so it reports errors inline. */
+export async function generateReviewAction(_prev: ReviewState, fd: FormData): Promise<ReviewState> {
+  const { db, profile } = await actionConn();
+  if (str(fd, "profileId") !== profile.id) return { error: profileChanged(profile.name) }; // SEC-04
+  const s = readSettings(db);
+  if (!s.ai) return { error: "Pick a local model under Settings → Monthly review first." };
+  try {
+    await generateReview(db, profile.name, s.ai);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "The review couldn't be generated." };
+  }
+  revalidateAll();
+  redirect("/review?generated=1");
+}
+
+// ---------- Look-through ----------
+
+export type LookThroughState = { error: string | null };
+
+export async function refreshLookThroughAction(_prev: LookThroughState, fd: FormData): Promise<LookThroughState> {
+  const { db, profile } = await actionConn();
+  if (str(fd, "profileId") !== profile.id) return { error: profileChanged(profile.name) }; // SEC-04
+  try {
+    const { funds, failed } = await refreshLookThrough(db, { force: true });
+    if (funds > 0 && failed === funds) return { error: "Couldn't fetch any fund portfolio — Groww may be unreachable. The last good copy is still shown." };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "The refresh failed." };
+  }
+  revalidateAll();
+  redirect("/exposure?refreshed=1");
+}
+
+/** Links an unmatched fund or share to a Groww page the owner picked by hand. */
+export async function linkLookThroughAction(_prev: LookThroughState, fd: FormData): Promise<LookThroughState> {
+  const { db, profile } = await actionConn();
+  if (str(fd, "profileId") !== profile.id) return { error: profileChanged(profile.name) }; // SEC-04
+  const key = str(fd, "key");
+  if (!/^(mf|ticker):/.test(key)) return { error: "Unknown holding." };
+  if (fd.get("unlink")) {
+    clearManualLink(db, key);
+  } else {
+    const parsed = parseGrowwUrl(str(fd, "url"));
+    const want = key.startsWith("mf:") ? "scheme" : "stock";
+    if (!parsed) return { error: "Paste a groww.in/mutual-funds/… or groww.in/stocks/… link." };
+    if (parsed.kind !== want) return { error: want === "scheme" ? "This holding is a mutual fund — paste a groww.in/mutual-funds/… link." : "This holding is a share — paste a groww.in/stocks/… link." };
+    setManualLink(db, key, parsed.id, parsed.kind);
+  }
+  try {
+    await refreshLookThrough(db);
+  } catch {
+    /* the page shows what's missing */
+  }
+  revalidateAll();
+  redirect("/exposure");
 }
 
 // ---------- Account & sessions ----------
@@ -389,6 +461,41 @@ export async function signIn(_prev: AuthState, fd: FormData): Promise<AuthState>
   }
   clearFailures(bucket);
   await startSession(); // AUTH-01: canonical username, whatever case was typed
+  await rememberDevice();
+  redirect("/");
+}
+
+export type ResetState = { error: string | null; sent?: boolean };
+
+/** Writes a one-time reset code to data/password-reset.txt (proof of access to this machine). */
+export async function requestResetAction(): Promise<ResetState> {
+  const bucket = await loginBucket("reset");
+  const wait = lockoutSeconds(bucket);
+  if (wait > 0) return { error: `Too many attempts from this browser. Try again in ${wait}s.` };
+  try {
+    requestPasswordReset();
+  } catch {
+    redirect("/signup");
+  }
+  return { error: null, sent: true };
+}
+
+export async function resetPasswordAction(_prev: ResetState, fd: FormData): Promise<ResetState> {
+  const bucket = await loginBucket("reset");
+  const wait = lockoutSeconds(bucket);
+  if (wait > 0) return { error: `Too many attempts from this browser. Try again in ${wait}s.`, sent: true };
+  const next = String(fd.get("next") ?? "");
+  if (next !== String(fd.get("confirm") ?? "")) return { error: "New passwords don't match.", sent: true };
+  try {
+    resetPassword(String(fd.get("code") ?? ""), next);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Could not reset the password.";
+    if (!msg.startsWith("New password")) recordFailure(bucket);
+    return { error: msg, sent: true };
+  }
+  clearFailures(bucket);
+  clearFailures(await loginBucket());
+  await startSession();
   await rememberDevice();
   redirect("/");
 }

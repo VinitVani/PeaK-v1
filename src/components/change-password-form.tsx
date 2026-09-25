@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { changePasswordAction, type PasswordState } from "@/lib/actions";
 import { IconAlert, IconCheck } from "./icons";
+import { PasswordInput } from "./password-input";
 import { Button, Field } from "./ui";
 
 const initialState: PasswordState = { error: null };
@@ -13,13 +14,13 @@ export function ChangePasswordForm() {
   return (
     <form action={action} className="space-y-4">
       <Field label="Current password">
-        <input name="current" type="password" autoComplete="current-password" required />
+        <PasswordInput name="current" autoComplete="current-password" required />
       </Field>
       <Field label="New password" hint="At least 8 characters.">
-        <input name="next" type="password" autoComplete="new-password" required minLength={8} maxLength={256} />
+        <PasswordInput name="next" autoComplete="new-password" required minLength={8} maxLength={256} />
       </Field>
       <Field label="Confirm new password">
-        <input name="confirm" type="password" autoComplete="new-password" required minLength={8} maxLength={256} />
+        <PasswordInput name="confirm" autoComplete="new-password" required minLength={8} maxLength={256} />
       </Field>
       {state.error && (
         <p role="alert" className="flex items-start gap-2 text-[13px] text-bad bg-bad-bg rounded-lg px-3 py-2">

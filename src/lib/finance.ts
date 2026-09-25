@@ -1,6 +1,6 @@
-import type { AssetClass, HoldingType, LivePrice } from "./types";
+import type { AssetClass, HoldingType, LivePrice, PriceSource } from "./types";
 import { ASSET_CLASSES } from "./types";
-import { monthEndDate, timeLabel, todayIst } from "./format";
+import { dateShort, monthEndDate, timeLabel, todayIst } from "./format";
 
 export type CashFlow = { date: Date; amount: number };
 
@@ -173,10 +173,13 @@ export type LiveView = {
   linked: number; // holdings with a price source
   coveredValuePct: number; // share of net worth that is live
   errors: { holdingId: number; error: string }[];
-  // Today's move, summed over holdings whose source reports a day change (stocks/ETFs/gold).
+  // Latest move: each priced holding's most recent one-day move — stocks/ETFs/gold vs the
+  // previous close, mutual funds latest NAV vs the NAV before it — summed. Units × price
+  // move only, so new money never counts. Holdings can be on different days (NAVs lag).
   dayChange: number | null;
-  dayChangePct: number | null;
+  dayChangePct: number | null; // vs the whole portfolio before the move
   dayCoveredValue: number;
+  dayAsOf: Partial<Record<PriceSource, string>>; // newest price date behind each source's move
 };
 
 /**
@@ -191,6 +194,7 @@ export function applyLivePrices(p: Portfolio, cache: Map<number, LivePrice>, lin
   let coveredValue = 0;
   let dayChange = 0;
   let dayCoveredValue = 0;
+  const dayAsOf: Partial<Record<PriceSource, string>> = {};
 
   for (const h of p.holdings) {
     const lp = cache.get(h.id);
@@ -221,6 +225,8 @@ export function applyLivePrices(p: Portfolio, cache: Map<number, LivePrice>, lin
     if (dayPct !== null) {
       dayChange += value - value / (1 + dayPct / 100);
       dayCoveredValue += value;
+      const asOf = lp.priceDate ?? todayIst();
+      if (!dayAsOf[lp.source] || asOf > dayAsOf[lp.source]!) dayAsOf[lp.source] = asOf;
     }
   }
 
@@ -235,9 +241,25 @@ export function applyLivePrices(p: Portfolio, cache: Map<number, LivePrice>, lin
     coveredValuePct: total > 0 ? (coveredValue / total) * 100 : 0,
     errors,
     dayChange: dayCoveredValue > 0 ? dayChange : null,
-    dayChangePct: dayCoveredValue > 0 && dayCoveredValue - dayChange > 0 ? (dayChange / (dayCoveredValue - dayChange)) * 100 : null,
+    dayChangePct: dayCoveredValue > 0 && total - dayChange > 0 ? (dayChange / (total - dayChange)) * 100 : null,
     dayCoveredValue,
+    dayAsOf,
   };
+}
+
+const DAY_SOURCE_LABELS: Record<PriceSource, string> = { yahoo: "Stocks", gold_spot: "Gold", mfapi: "Fund NAVs" };
+
+/** "Stocks today · Fund NAVs 24 Sep" — which day each part of the latest move is from. */
+export function dayMoveLabel(live: LiveView, today = todayIst()): string {
+  const byDate = new Map<string, string[]>();
+  for (const src of ["yahoo", "gold_spot", "mfapi"] as const) {
+    const d = live.dayAsOf[src];
+    if (d) byDate.set(d, [...(byDate.get(d) ?? []), DAY_SOURCE_LABELS[src]]);
+  }
+  return Array.from(byDate)
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([d, names]) => `${names.join(" & ")} ${d === today ? "today" : dateShort(d)}`)
+    .join(" · ");
 }
 
 function emptyByClass(): Record<AssetClass, number> {

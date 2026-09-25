@@ -125,6 +125,73 @@ export function changePassword(current: string, next: string) {
   writeAuth(a);
 }
 
+// ---------- Password reset ----------
+
+/**
+ * "Forgot password" for a machine with no email: the code is written to a file in the
+ * data directory (and the server log), so resetting proves access to this Mac — the same
+ * bar as deleting auth.json, without losing the account. One code at a time, in memory,
+ * 15 minutes, burned after 5 wrong tries. Reset revokes every session and unlock.
+ */
+export const RESET_FILE = path.join(/*turbopackIgnore: true*/ DATA_DIR, "password-reset.txt");
+const RESET_MINUTES = 15;
+const RESET_MAX_TRIES = 5;
+const RESET_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
+
+type ResetCode = { code: string; exp: number; tries: number };
+const resetStore: { current: ResetCode | null } = ((globalThis as { __peakReset?: { current: ResetCode | null } }).__peakReset ??= { current: null });
+
+const normalizeCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+function clearResetCode() {
+  resetStore.current = null;
+  fs.rmSync(RESET_FILE, { force: true });
+}
+
+/** Issues (or re-issues the still-valid) reset code and writes it to RESET_FILE. */
+export function requestPasswordReset() {
+  const a = readAuth();
+  if (!a.user) throw new Error("No account");
+  let r = resetStore.current;
+  if (!r || r.exp <= Date.now() || r.tries >= RESET_MAX_TRIES) {
+    const bytes = randomBytes(8);
+    const code = Array.from(bytes, (b) => RESET_ALPHABET[b % RESET_ALPHABET.length]).join("");
+    r = resetStore.current = { code, exp: Date.now() + RESET_MINUTES * 60000, tries: 0 };
+  }
+  const shown = `${r.code.slice(0, 4)}-${r.code.slice(4)}`;
+  const until = new Date(r.exp).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+  fs.writeFileSync(
+    RESET_FILE,
+    `PeaK password reset\n\nUsername: ${a.user.username}\nCode:     ${shown}\nValid until ${until}. This file is deleted once the password is reset.\n`,
+    { mode: 0o600 },
+  );
+  console.log(`[peak] Password reset code for ${a.user.username}: ${shown} (valid until ${until}; also in ${RESET_FILE})`);
+}
+
+/** Sets a new password if `code` matches the current reset code. Returns the username. */
+export function resetPassword(code: string, next: string): string {
+  const r = resetStore.current;
+  if (!r || r.exp <= Date.now() || r.tries >= RESET_MAX_TRIES) {
+    clearResetCode();
+    throw new Error("This code has expired. Request a new one.");
+  }
+  const given = Buffer.from(normalizeCode(code));
+  const want = Buffer.from(r.code);
+  if (given.length !== want.length || !timingSafeEqual(given, want)) {
+    r.tries += 1;
+    throw new Error(r.tries >= RESET_MAX_TRIES ? "Too many wrong codes. Request a new one." : "That code isn't right.");
+  }
+  if (next.length < 8) throw new Error("New password must be at least 8 characters.");
+  if (next.length > 256) throw new Error("New password must be at most 256 characters.");
+  const a = readAuth();
+  if (!a.user) throw new Error("No account");
+  a.user = { ...a.user, ...hashSecret(next) };
+  a.version = currentVersion(a) + 1;
+  writeAuth(a);
+  clearResetCode();
+  return a.user.username;
+}
+
 // ---------- Session ----------
 
 /** AUTH-01: the session always carries the stored username, whatever case was typed. */

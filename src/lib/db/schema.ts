@@ -103,7 +103,42 @@ export const settings = sqliteTable("settings", {
   value: text("value").notNull(),
 });
 
+/** Monthly reviews written by the local model, with the exact facts each one was given. */
+export const reviews = sqliteTable("reviews", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  month: text("month").notNull(), // YYYY-MM the review is for
+  createdAt: text("created_at").notNull(),
+  model: text("model").notNull(),
+  facts: text("facts").notNull(), // JSON ReviewFacts — what the model was told
+  output: text("output").notNull(), // the review, Markdown
+  actions: text("actions").notNull(), // JSON string[]
+  unverified: text("unverified").notNull(), // JSON string[] — figures not found in the facts
+  durationMs: integer("duration_ms").notNull(),
+});
+
 export type Holding = typeof holdings.$inferSelect;
 export type Snapshot = typeof snapshots.$inferSelect;
 export type SnapshotEntry = typeof snapshotEntries.$inferSelect;
 export type PriceCacheRow = typeof priceCache.$inferSelect;
+
+// Look-through (see src/lib/fund-portfolios.ts).
+export const lookthroughLinks = sqliteTable("lookthrough_links", {
+  key: text("key").primaryKey(), // mf:<scheme code> | ticker:<symbol> | fof:<normalised fund name>
+  target: text("target"), // Groww scheme or stock id; null when not matched
+  kind: text("kind").notNull(), // scheme | stock | etf | none
+  name: text("name"),
+  isin: text("isin"),
+  method: text("method").notNull(), // code | symbol | name | manual | none
+  checkedAt: text("checked_at").notNull(),
+  error: text("error"),
+});
+
+export const fundPortfolios = sqliteTable("fund_portfolios", {
+  growwId: text("groww_id").primaryKey(),
+  name: text("name").notNull(),
+  asOf: text("as_of"), // portfolio date (IST), YYYY-MM-DD
+  rows: text("rows").notNull(), // JSON FundRow[] — the last good copy survives a failed refresh
+  fetchedAt: text("fetched_at").notNull(), // last attempt
+  successAt: text("success_at"),
+  error: text("error"),
+});
