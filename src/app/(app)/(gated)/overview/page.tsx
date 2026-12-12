@@ -6,20 +6,25 @@ import { EquityMix, type MixSegment } from "@/components/charts/equity-mix";
 import { HoldingBars, type BarRow } from "@/components/charts/holding-bars";
 import { HoldingsTreemap, type TreemapItem } from "@/components/charts/holdings-treemap";
 import { NetWorthChart } from "@/components/charts/net-worth-chart";
-import { IconAlert, IconArrowRight, IconBriefcase, IconCalendar, IconInfo } from "@/components/icons";
+import { ReturnsHeatmap } from "@/components/charts/returns-heatmap";
+import { WaterfallChart, type WaterfallRow } from "@/components/charts/waterfall-chart";
+import { IconArrowRight, IconBriefcase, IconCalendar } from "@/components/icons";
+import { CountUp, Reveal } from "@/components/motion";
 import { RefreshPrices } from "@/components/refresh-prices";
-import { StatTile } from "@/components/stat-tile";
-import { Badge, Card, ClassDot, Delta, DeltaChip, Empty, LinkButton, PageHeader, Td, Th } from "@/components/ui";
+import { Badge, ClassDot, Delta, Empty, Figure, FigureRow, LinkButton, PageHeader, Section, Td, Th } from "@/components/ui";
 import { readAttribution } from "@/lib/daily";
 import { pageConn } from "@/lib/db";
 import { applyLivePrices, dayMoveLabel, type HoldingSummary, type Portfolio } from "@/lib/finance";
-import { currentMonth, dateShort, inr, inrCompact, inrDelta, inrPrecise, monthLabel, pct, pctDelta, timeLabel } from "@/lib/format";
+import { currentMonth, dateShort, inr, inrDelta, inrPrecise, monthLabel, pct, pctDelta, timeLabel } from "@/lib/format";
 import { buildInsights, PASSIVE_RE, type Insight } from "@/lib/insights";
 import { lastFetchedAt, readPriceCache } from "@/lib/prices";
 import { getPortfolio, getSettings, listHoldings } from "@/lib/queries";
 import { ASSET_CLASSES, ASSET_CLASS_LABELS, HOLDING_TYPE_LABELS, type AssetClass } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Overview" };
+
+const inlineLink =
+  "text-accent hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 /** CALC-06 / CALC-18: annualised XIRR once there's a year of history; before that, the plain return on cost. */
 function ReturnCell({ xirr, returnPct, annualized }: { xirr: number | null; returnPct: number | null; annualized: boolean }) {
@@ -37,14 +42,30 @@ function ReturnCell({ xirr, returnPct, annualized }: { xirr: number | null; retu
   );
 }
 
-function ReturnTile({ p, totalGainPctNow }: { p: Portfolio; totalGainPctNow: number | null }) {
+function ReturnFigure({ p, totalGainPctNow }: { p: Portfolio; totalGainPctNow: number | null }) {
   if (p.portfolioXirr === null || p.portfolioReturnPct === null) {
-    return <StatTile label="Return since purchase" value={totalGainPctNow === null ? "—" : pctDelta(totalGainPctNow)} sub={<span className="text-muted">Absolute · returns since tracking unlock next month</span>} />;
+    return (
+      <Figure
+        label="Return since purchase"
+        value={totalGainPctNow === null ? "—" : <CountUp value={totalGainPctNow} format="pctDelta" />}
+        sub="Absolute · returns since tracking unlock next month"
+      />
+    );
   }
   if (p.xirrAnnualized) {
-    return <StatTile label="XIRR" value={pct(p.portfolioXirr * 100)} sub={<span className="text-muted">Annualised · since {monthLabel(p.months[0])}</span>} />;
+    return <Figure label="XIRR" value={<CountUp value={p.portfolioXirr * 100} format="pct" />} sub={`Annualised · since ${monthLabel(p.months[0])}`} />;
   }
-  return <StatTile label="Return since tracking" value={pctDelta(p.portfolioReturnPct)} sub={<span className="text-muted">On the money you&apos;ve put in · XIRR after 1 year</span>} />;
+  return <Figure label="Return since tracking" value={<CountUp value={p.portfolioReturnPct} format="pctDelta" />} sub={"On the money you've put in · XIRR after 1 year"} />;
+}
+
+/** Boxless sub-panel header matching ChartShell's title row, for the pure-HTML charts. */
+function PanelHeader({ title, subtitle }: { title: string; subtitle?: string }) {
+  return (
+    <header className="mb-4">
+      <h3 className="text-[14.5px] font-semibold tracking-tight">{title}</h3>
+      {subtitle && <p className="text-[12.5px] text-ink-2 mt-0.5">{subtitle}</p>}
+    </header>
+  );
 }
 
 export default async function OverviewPage() {
@@ -171,11 +192,30 @@ export default async function OverviewPage() {
 
   const linkedWithoutUnits = p.holdings.filter((h) => linkedIds.has(h.id) && h.units === null).length;
 
+  // Monthly rhythm: each month's market move as a % of the previous month-end value
+  // (flows excluded — same split buildPortfolio already computes). First month has no
+  // baseline, so it gets a null cell to anchor the grid's span.
+  const heatmapCells = p.series.map((s, i) => {
+    if (i === 0) return { month: s.month, pct: null };
+    const prevValue = p.series[i - 1].value;
+    return { month: s.month, pct: prevValue > 0 && s.marketGain !== null ? (s.marketGain / prevValue) * 100 : null };
+  });
+  const showHeatmap = p.series.length >= 3;
+
+  // This month's move by holding, from the daily ledger (market movement only).
+  const monthAttr = readAttribution(db, "month", "1M", 30);
+  const attrSorted = [...monthAttr.rows].sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+  const attrTop = attrSorted.filter((r) => Math.abs(r.change) >= 1).slice(0, 8);
+  const attrRest = attrSorted.filter((r) => !attrTop.includes(r)).reduce((s, r) => s + r.change, 0);
+  const waterfallRows: WaterfallRow[] = attrTop.map((r) => ({ name: r.name, change: r.change }));
+  if (Math.abs(attrRest) >= 0.5) waterfallRows.push({ name: "Everything else", change: attrRest });
+  const showWaterfall = Boolean(monthAttr.from && monthAttr.to && waterfallRows.length > 0);
+
   return (
     <>
       <PageHeader
-        eyebrow={`${profile.name} · Portfolio overview`}
-        title="Overview"
+        eyebrow={`${profile.name} · Overview`}
+        title="The full picture"
         subtitle={
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>Last update {monthLabel(p.latestMonth)}</span>
@@ -200,7 +240,7 @@ export default async function OverviewPage() {
                   // UI-07: say why nothing is live instead of "fetching…" forever.
                   <span className="text-muted">
                     record units for linked holdings in the{" "}
-                    <Link href={`/snapshots/${p.latestMonth}`} className="text-accent hover:underline">
+                    <Link href={`/snapshots/${p.latestMonth}`} className={inlineLink}>
                       monthly update
                     </Link>{" "}
                     to see live values
@@ -223,145 +263,162 @@ export default async function OverviewPage() {
             </LinkButton>
           </>
         }
+        figures={
+          <FigureRow>
+            <Figure
+              label="Net worth"
+              value={<CountUp value={totalNow} format="inrCompact" />}
+              hero
+              badge={hasLive ? <Badge tone="good">Live</Badge> : undefined}
+              delta={hasLive ? { value: live.change, text: `${inrDelta(live.change)} (${pctDelta(live.changePct ?? 0)})` } : undefined}
+              sub={hasLive ? `since ${monthLabel(p.latestMonth)} update` : <span className="tnum">{inr(p.totalValue)}</span>}
+            />
+            <Figure label="Invested" value={<CountUp value={p.totalInvested} format="inrCompact" />} sub={<span className="tnum">{inr(p.totalInvested)}</span>} />
+            <Figure
+              label="Gain since purchase"
+              value={<CountUp value={totalGainNow} format="inrDelta" />}
+              delta={totalGainPctNow === null ? undefined : { value: totalGainPctNow, text: pctDelta(totalGainPctNow) }}
+              sub="on cost"
+            />
+            <ReturnFigure p={p} totalGainPctNow={totalGainPctNow} />
+            {hasHistory ? (
+              <Figure
+                label="Monthly change"
+                value={p.monthChange === null ? "—" : <CountUp value={p.monthChange} format="inrDelta" />}
+                delta={p.monthChangePct === null ? undefined : { value: p.monthChangePct, text: pctDelta(p.monthChangePct) }}
+                sub={p.monthChangePct === null ? "First month" : p.prevMonth ? `${monthLabel(p.prevMonth)} → ${monthLabel(p.latestMonth)}` : undefined}
+              />
+            ) : live.dayChange !== null ? (
+              <Figure
+                label="Latest move"
+                value={<CountUp value={live.dayChange} format="inrDelta" />}
+                delta={{ value: live.dayChangePct, text: pctDelta(live.dayChangePct ?? 0) }}
+                sub={dayMoveLabel(live)}
+              />
+            ) : (
+              <Figure
+                label="Since last update"
+                value={hasLive ? <CountUp value={live.change} format="inrDelta" /> : "—"}
+                sub={hasLive ? `vs ${monthLabel(p.latestMonth)} values` : "Link holdings to live prices"}
+              />
+            )}
+          </FigureRow>
+        }
       />
 
       {live.errors.length > 0 && (
-        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-line bg-warn-bg/60 px-4 py-3 text-[13px]" role="status">
-          <IconAlert className="text-warn mt-0.5 shrink-0" />
-          <div>
-            <span className="font-medium">Some prices couldn&apos;t be refreshed.</span>{" "}
-            <span className="text-ink-2">{live.errors.map((e) => `${nameById.get(e.holdingId)} — ${e.error}`).join("; ")}</span>
-          </div>
-        </div>
+        <p role="status" className="mb-8 border-l-2 border-warn pl-3.5 text-[13px] leading-[1.6] text-ink-2">
+          <span className="font-medium text-ink">Some prices couldn&apos;t be refreshed.</span>{" "}
+          {live.errors.map((e) => `${nameById.get(e.holdingId)} — ${e.error}`).join("; ")}
+        </p>
       )}
 
-      {/* KPI row */}
-      <div className="grid gap-4 grid-cols-2 xl:grid-cols-4 mb-5">
-        <StatTile
-          label="Net worth"
-          value={inrCompact(totalNow)}
-          hero
-          badge={hasLive ? <Badge tone="good">Live</Badge> : undefined}
-          spark={hasHistory ? p.series.map((s) => s.value) : undefined}
-          sub={
-            hasLive ? (
-              <>
-                <DeltaChip value={live.change} text={`${inrDelta(live.change)} (${pctDelta(live.changePct ?? 0)})`} />
-                <span className="text-muted">since {monthLabel(p.latestMonth)} update</span>
-              </>
-            ) : (
-              <span className="text-ink-2 tnum">{inr(p.totalValue)}</span>
-            )
-          }
-        />
-        {hasHistory ? (
-          <StatTile
-            label="Monthly change"
-            value={p.monthChange === null ? "—" : inrDelta(p.monthChange)}
-            sub={
-              <>
-                <DeltaChip value={p.monthChangePct} text={p.monthChangePct === null ? "First month" : pctDelta(p.monthChangePct)} />
-                {p.prevMonth && (
-                  <span className="text-muted">
-                    {monthLabel(p.prevMonth)} → {monthLabel(p.latestMonth)}
-                  </span>
-                )}
-              </>
-            }
-          />
-        ) : live.dayChange !== null ? (
-          <StatTile
-            label="Latest move"
-            value={inrDelta(live.dayChange)}
-            sub={
-              <>
-                <DeltaChip value={live.dayChangePct} text={pctDelta(live.dayChangePct ?? 0)} />
-                <span className="text-muted">{dayMoveLabel(live)}</span>
-              </>
-            }
-          />
-        ) : (
-          <StatTile label="Since last update" value={hasLive ? inrDelta(live.change) : "—"} sub={<span className="text-muted">{hasLive ? `vs ${monthLabel(p.latestMonth)} values` : "Link holdings to live prices"}</span>} />
-        )}
-        <StatTile
-          label="Total gain"
-          value={inrDelta(totalGainNow)}
-          sub={
-            <>
-              <DeltaChip value={totalGainPctNow} text={totalGainPctNow === null ? "—" : pctDelta(totalGainPctNow)} />
-              <span className="text-muted">on {inrCompact(p.totalInvested)} invested</span>
-            </>
-          }
-        />
-        <ReturnTile p={p} totalGainPctNow={totalGainPctNow} />
-      </div>
-
-      {/* Insights */}
+      {/* Observations */}
       {insights.length > 0 && (
-        <Card title="Insights" subtitle="What the numbers say about this portfolio right now" className="mb-5">
+        <Section label="Observations" title="What stands out" meta={<span>What the numbers say right now</span>}>
           <InsightList items={insights} />
-        </Card>
+        </Section>
       )}
 
-      {/* Composition */}
-      <div className="grid gap-4 xl:grid-cols-3 mb-5 items-stretch">
-        <div className="xl:col-span-2 min-w-0">
-          <HoldingsTreemap items={treemapItems} />
-        </div>
-        <div className="space-y-4 min-w-0">
-          <Card
-            title="Allocation"
-            subtitle="By asset class"
-            action={
-              <Link href="/settings" className="text-[12.5px] font-medium text-accent hover:underline">
-                Set targets
-              </Link>
-            }
-          >
-            <AllocationBars rows={allocation} />
-          </Card>
-          <Card title="Equity mix" subtitle="Index products vs. active funds vs. single stocks">
-            <EquityMix segments={equitySegments} total={equityTotal} />
-          </Card>
-        </div>
-      </div>
+      {/* Allocation */}
+      <Section
+        label="Allocation"
+        title="Where the money sits"
+        action={
+          <Link href="/settings" className={`font-medium ${inlineLink}`}>
+            Set targets
+          </Link>
+        }
+      >
+        <Reveal delay={70} className="min-w-0">
+          <div className="grid gap-10 lg:grid-cols-2 items-start">
+            <div className="min-w-0">
+              <HoldingsTreemap items={treemapItems} />
+            </div>
+            <div className="min-w-0">
+              <PanelHeader title="Equity mix" subtitle="Index products vs. active funds vs. single stocks" />
+              <EquityMix segments={equitySegments} total={equityTotal} />
+            </div>
+          </div>
+          {allocation.length > 0 && (
+            <div className="mt-10 min-w-0">
+              <PanelHeader title="Allocation vs target" subtitle="By asset class, at live values where available" />
+              <AllocationBars rows={allocation} />
+            </div>
+          )}
+        </Reveal>
+      </Section>
 
-      {/* Per-holding performance */}
-      <div className={`grid gap-4 mb-5 items-start ${todayRows.length > 0 ? "xl:grid-cols-2" : ""}`}>
-        <HoldingBars title="Gain since purchase" subtitle="Live value vs. what you paid, per holding." rows={gainRows} amountLabel="Gain" posLabel="Above cost" negLabel="Below cost" />
-        {todayRows.length > 0 && (
-          <HoldingBars
-            title="Latest move"
-            subtitle={liveRows.length > 0 ? `${dayMoveLabel(live)} — each holding's last one-day price move.` : `Market movement since ${dateShort(dayAttr.from!)} — new money excluded.`}
-            rows={todayRows}
-            amountLabel="Today"
-            posLabel="Up today"
-            negLabel="Down today"
-          />
-        )}
-      </div>
-
-      {/* History (needs two months) */}
-      {hasHistory ? (
-        <div className="grid gap-4 xl:grid-cols-2 mb-5">
-          <NetWorthChart series={p.series} />
-          <ContributionChart series={p.series} />
-        </div>
-      ) : (
-        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-ink-2">
-          <IconInfo className="mt-0.5 shrink-0 text-accent" />
-          <span>
-            <span className="font-medium text-ink">History charts appear after your second monthly update.</span> Net worth over time, contributions vs. market movement, monthly change and returns all need at least two months —{" "}
-            <Link href={`/snapshots/${currentMonth()}`} className="text-accent hover:underline">
+      {/* Performance (needs two months) */}
+      <Section label="Performance" title="How it has moved">
+        {hasHistory ? (
+          <Reveal delay={70} className="min-w-0 space-y-12">
+            <NetWorthChart series={p.series} />
+            <ContributionChart series={p.series} />
+          </Reveal>
+        ) : (
+          <p className="max-w-2xl text-[13.5px] leading-[1.6] text-ink-2">
+            <span className="font-medium text-ink">History charts appear after your second monthly update.</span> Net worth over time, contributions vs. market
+            movement, monthly change and returns all need at least two months —{" "}
+            <Link href={`/snapshots/${currentMonth()}`} className={inlineLink}>
               record {monthLabel(currentMonth())}
             </Link>{" "}
             {isStale ? "now" : "again at month end"} to unlock them.
-          </span>
-        </div>
-      )}
+          </p>
+        )}
+        {(showHeatmap || showWaterfall) && (
+          <Reveal delay={140} className="mt-12 grid gap-x-12 gap-y-10 lg:grid-cols-2">
+            {showHeatmap && (
+              <div className="min-w-0">
+                <ReturnsHeatmap cells={heatmapCells} />
+              </div>
+            )}
+            {showWaterfall && (
+              <div className="min-w-0">
+                <WaterfallChart
+                  rows={waterfallRows}
+                  title="Where this month&apos;s move came from"
+                  subtitle="Market movement only — SIPs and new money are excluded"
+                  range={`${dateShort(monthAttr.from!)} → ${dateShort(monthAttr.to!)}`}
+                />
+              </div>
+            )}
+          </Reveal>
+        )}
+      </Section>
 
-      <Card title="Holdings" subtitle={hasLive ? `Grouped by asset class · live column uses fetched prices × your recorded units` : "Grouped by asset class"} padded={false}>
-        <div className="relative overflow-x-auto">
+      {/* Per-holding performance */}
+      <Section
+        label="Holdings"
+        title="What's working"
+        action={
+          <Link href="/holdings" className={`font-medium ${inlineLink}`}>
+            All holdings
+          </Link>
+        }
+      >
+        <Reveal delay={70} className="min-w-0 space-y-12">
+          <HoldingBars title="Gain since purchase" subtitle="Live value vs. what you paid, per holding." rows={gainRows} amountLabel="Gain" posLabel="Above cost" negLabel="Below cost" />
+          {todayRows.length > 0 && (
+            <HoldingBars
+              title="Latest move"
+              subtitle={liveRows.length > 0 ? `${dayMoveLabel(live)} — each holding's last one-day price move.` : `Market movement since ${dateShort(dayAttr.from!)} — new money excluded.`}
+              rows={todayRows}
+              amountLabel="Today"
+              posLabel="Up today"
+              negLabel="Down today"
+            />
+          )}
+        </Reveal>
+      </Section>
+
+      {/* The full statement of holdings */}
+      <Section
+        label="Detail"
+        title="Every holding"
+        meta={<span>{hasLive ? "Grouped by asset class · live = fetched price × recorded units" : "Grouped by asset class"}</span>}
+      >
+        <Reveal delay={70} className="relative overflow-x-auto">
           <table className="w-full text-[13px] tnum min-w-[980px]">
             <thead>
               <tr className="border-b border-line">
@@ -381,7 +438,7 @@ export default async function OverviewPage() {
               ))}
             </tbody>
             <tfoot>
-              <tr className="border-t-2 border-line-strong bg-surface-2 font-semibold">
+              <tr className="border-t-2 border-line-strong font-semibold">
                 <Td>Total portfolio</Td>
                 <Td align="right">{inr(p.totalInvested)}</Td>
                 <Td align="right">{inr(p.totalValue)}</Td>
@@ -413,8 +470,8 @@ export default async function OverviewPage() {
               </tr>
             </tfoot>
           </table>
-        </div>
-      </Card>
+        </Reveal>
+      </Section>
     </>
   );
 }
@@ -422,16 +479,14 @@ export default async function OverviewPage() {
 function InsightList({ items }: { items: Insight[] }) {
   const toneOf = (i: Insight): "good" | "warn" | "neutral" => (i.tone === "good" ? "good" : i.tone === "warn" ? "warn" : "neutral");
   return (
-    <ul className="grid lg:grid-cols-2 gap-x-8">
+    <ul className="divide-y divide-line">
       {items.map((i, idx) => (
-        <li key={idx} className="py-3 border-b border-line last:border-0 lg:[&:nth-last-child(2):nth-child(odd)]:border-0">
-          <div className="flex items-start gap-3">
-            <div className="pt-0.5 w-[76px] shrink-0">
-              <Badge tone={toneOf(i)}>{i.category}</Badge>
-            </div>
-            <p className="text-[13px] leading-relaxed text-ink">{i.text}</p>
-          </div>
-        </li>
+        <Reveal key={idx} as="li" delay={idx * 70} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+          <span className="w-[84px] shrink-0 pt-0.5">
+            <Badge tone={toneOf(i)}>{i.category}</Badge>
+          </span>
+          <p className="min-w-0 text-[14px] leading-[1.6] text-ink">{i.text}</p>
+        </Reveal>
       ))}
     </ul>
   );
@@ -454,12 +509,12 @@ function GroupRows({
   const gGain = group.liveValue - group.invested;
   return (
     <>
-      <tr className="bg-surface-2/70 border-b border-line">
+      <tr className="border-b border-line">
         <Td className="py-2">
           <span className="inline-flex items-center gap-2 font-semibold text-[12.5px]">
             <ClassDot assetClass={group.assetClass} size={9} />
             {ASSET_CLASS_LABELS[group.assetClass]}
-            <span className="text-muted font-normal">· {group.rows.length}</span>
+            <span className="text-muted font-normal font-mono text-[11px]">· {group.rows.length}</span>
           </span>
         </Td>
         <Td align="right" className="py-2 text-ink-2">
@@ -488,9 +543,12 @@ function GroupRows({
         const gainPct = h.invested > 0 ? (gain / h.invested) * 100 : null;
         const weight = totalValue > 0 ? ((lv?.value ?? h.value) / totalValue) * 100 : NaN;
         return (
-          <tr key={h.id} className="border-b border-line last:border-0 hover:bg-surface-2/50 transition-colors">
+          <tr key={h.id} className="border-b border-line last:border-0 hover:bg-surface-2 transition-colors">
             <Td>
-              <Link href={`/holdings/${h.id}/edit`} className="font-medium hover:text-accent transition-colors">
+              <Link
+                href={`/holdings/${h.id}`}
+                className="font-medium hover:text-accent transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
                 {h.name}
               </Link>
               <div className="text-[12px] text-muted mt-0.5">

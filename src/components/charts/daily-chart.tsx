@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useSetScrub, type Scrub } from "@/components/scrub";
 import type { DailyPoint } from "@/lib/daily";
 import { addDaysIso, dateShort, inr, inrDelta, pctDelta } from "@/lib/format";
 import { AXIS_TICK, ChartShell, Legend, TooltipBox } from "./chart-shell";
@@ -18,6 +19,43 @@ type Row = { date: string; portfolio: number; bench: number | null; total: numbe
  */
 export function DailyChart({ series, bench, benchLabel = "Nifty 50" }: { series: DailyPoint[]; bench: Record<string, number>; benchLabel?: string }) {
   const [range, setRange] = useState<Range>("1M");
+  // Lines draw in once on first mount; switching ranges swaps data without a redraw.
+  const [animate, setAnimate] = useState(true);
+
+  // Time scrub: publish the hovered point so the hero can travel to it. rAF-coalesced —
+  // one state update per frame at most — and cleared on leave, range change and unmount.
+  const setScrub = useSetScrub();
+  const scrubRaf = useRef(0);
+  const scrubPending = useRef<Scrub | null>(null);
+  const publishScrub = (s: Scrub | null) => {
+    scrubPending.current = s;
+    if (scrubRaf.current) return;
+    scrubRaf.current = requestAnimationFrame(() => {
+      scrubRaf.current = 0;
+      setScrub(scrubPending.current);
+    });
+  };
+  const clearScrub = () => {
+    scrubPending.current = null;
+    if (scrubRaf.current) {
+      cancelAnimationFrame(scrubRaf.current);
+      scrubRaf.current = 0;
+    }
+    setScrub(null);
+  };
+  useEffect(
+    () => () => {
+      if (scrubRaf.current) cancelAnimationFrame(scrubRaf.current);
+      setScrub(null);
+    },
+    [setScrub],
+  );
+
+  const pickRange = (r: Range) => {
+    setAnimate(false);
+    setRange(r);
+    clearScrub();
+  };
   const last = series.at(-1);
   const cutoff = last ? addDaysIso(last.date, -RANGE_DAYS[range]) : "";
   // Start at the nearest point on or before the cutoff so the window is complete.
@@ -48,7 +86,7 @@ export function DailyChart({ series, bench, benchLabel = "Nifty 50" }: { series:
   const ranges = (
     <div className="flex rounded-lg bg-surface-3 p-0.5 text-[12px] font-medium" role="tablist" aria-label="Range">
       {(Object.keys(RANGE_DAYS) as Range[]).map((r) => (
-        <button key={r} type="button" role="tab" aria-selected={range === r} onClick={() => setRange(r)} className={`px-2.5 py-1 rounded-md transition-colors ${range === r ? "bg-surface text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}>
+        <button key={r} type="button" role="tab" aria-selected={range === r} onClick={() => pickRange(r)} className={`px-2.5 py-1 rounded-md transition-colors ${range === r ? "bg-surface text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}>
           {r}
         </button>
       ))}
@@ -80,7 +118,16 @@ export function DailyChart({ series, bench, benchLabel = "Nifty 50" }: { series:
       ) : (
         <div className="h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+            <LineChart
+              data={rows}
+              margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+              onMouseMove={(st) => {
+                const i = typeof st.activeTooltipIndex === "number" ? st.activeTooltipIndex : st.activeTooltipIndex != null ? Number(st.activeTooltipIndex) : NaN;
+                const r = st.isTooltipActive && Number.isInteger(i) ? rows[i] : undefined;
+                publishScrub(r ? { date: r.date, total: r.total, index: i } : null);
+              }}
+              onMouseLeave={clearScrub}
+            >
               <CartesianGrid vertical={false} stroke="var(--grid)" />
               <XAxis dataKey="date" tickFormatter={(d: string) => dateShort(d)} tick={AXIS_TICK} axisLine={{ stroke: "var(--axis)" }} tickLine={false} minTickGap={32} />
               <YAxis domain={["auto", "auto"]} tickFormatter={(v: number) => v.toFixed(0)} tick={AXIS_TICK} axisLine={false} tickLine={false} width={40} />
@@ -103,8 +150,8 @@ export function DailyChart({ series, bench, benchLabel = "Nifty 50" }: { series:
                   );
                 }}
               />
-              <Line type="monotone" dataKey="bench" stroke="var(--c-neutral)" strokeWidth={1.75} dot={false} isAnimationActive={false} connectNulls />
-              <Line type="monotone" dataKey="portfolio" stroke="var(--c-pos)" strokeWidth={2.25} dot={false} isAnimationActive={false} />
+              <Line type="monotone" dataKey="bench" stroke="var(--c-neutral)" strokeWidth={1.75} dot={false} isAnimationActive={animate} animationDuration={900} connectNulls />
+              <Line type="monotone" dataKey="portfolio" stroke="var(--c-pos)" strokeWidth={2.25} dot={false} isAnimationActive={animate} animationDuration={900} />
             </LineChart>
           </ResponsiveContainer>
         </div>

@@ -483,3 +483,38 @@ export function readStreak(db: Db): { streak: number; total: number; checkedInTo
   }
   return { streak, total: dates.length, checkedInToday };
 }
+
+export type HoldingDailyPoint = {
+  date: string;
+  value: number;
+  invested: number | null;
+  price: number | null;
+  flow: number; // new money that day (SIPs, top-ups, corrections) — never a gain
+  market: number; // market movement that day
+  index: number; // performance index (100 at the holding's first point), flow-free
+};
+
+/**
+ * One holding's daily history, oldest first, with the same flow/market split as the
+ * portfolio series (DAILY-02: cost-basis changes are flows, never gains). Days where
+ * the holding has no ledger row are skipped; a gap resets the split's baseline but the
+ * index continues, so re-added holdings don't book their return as a jump.
+ */
+export function readHoldingDaily(db: Db, holdingId: number, days = HISTORY_DAYS): HoldingDailyPoint[] {
+  const { dates, byDate } = loadLedger(db, addDaysIso(todayIst(), -days));
+  const out: HoldingDailyPoint[] = [];
+  let prev: ReturnType<typeof loadLedger>["byDate"] extends Map<string, Map<number, infer R>> ? R | undefined : never = undefined;
+  let index = 100;
+  for (const d of dates) {
+    const cur = byDate.get(d)!.get(holdingId);
+    if (!cur) {
+      prev = undefined;
+      continue;
+    }
+    const { flow, market } = prev ? splitChange(prev, cur) : { flow: 0, market: 0 };
+    if (prev && prev.value > 0) index *= 1 + market / prev.value;
+    out.push({ date: d, value: cur.value, invested: cur.invested, price: cur.price, flow, market, index });
+    prev = cur;
+  }
+  return out;
+}

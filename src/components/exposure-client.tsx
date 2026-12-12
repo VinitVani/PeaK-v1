@@ -66,7 +66,7 @@ export function ManualLink({ profileId, linkKey, manual, isFund }: { profileId: 
 
 const PAGE = 50;
 
-/** The complete list: search, filter by kind, and see which holdings each line comes through. */
+/** The complete register: search, filter by kind, and see which holdings each line comes through. */
 export function ExposureList({ rows, total }: { rows: Exposure[]; total: number }) {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<ExposureKind | "all">("all");
@@ -80,10 +80,13 @@ export function ExposureList({ rows, total }: { rows: Exposure[]; total: number 
   }, [rows, q, kind]);
   const filteredTotal = filtered.reduce((s, r) => s + r.amount, 0);
   const rank = useMemo(() => new Map(rows.map((r, i) => [r.key, i + 1])), [rows]);
+  // Share bars are scaled to the single largest line in the whole register, so a
+  // filtered view keeps its sense of proportion.
+  const maxPct = useMemo(() => Math.max(...rows.map((r) => r.pct), 0.0001), [rows]);
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-2 px-5 sm:px-6 py-3 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-line">
         <label className="relative flex-1 min-w-[180px] max-w-xs">
           <IconSearch className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
           <input
@@ -107,13 +110,13 @@ export function ExposureList({ rows, total }: { rows: Exposure[]; total: number 
                 setLimit(PAGE);
               }}
               aria-pressed={kind === k}
-              className={`h-7 px-2.5 rounded-md text-[12px] font-medium ${kind === k ? "bg-ink text-page" : "bg-surface-3 text-ink-2 hover:text-ink"}`}
+              className={`h-7 px-2.5 rounded-md text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${kind === k ? "bg-ink text-page" : "bg-surface-3 text-ink-2 hover:text-ink"}`}
             >
               {k === "all" ? "All" : EXPOSURE_KIND_LABELS[k]}
             </button>
           ))}
         </div>
-        <span className="ml-auto text-[12px] text-muted tnum">
+        <span className="ml-auto font-mono text-[11px] text-muted tnum">
           {filtered.length} lines · {inr(filteredTotal)} · {pct(total > 0 ? (filteredTotal / total) * 100 : 0)}
         </span>
       </div>
@@ -121,10 +124,10 @@ export function ExposureList({ rows, total }: { rows: Exposure[]; total: number 
       <table className="w-full text-[13px]">
         <thead className="sr-only sm:table-header-group sm:not-sr-only">
           <tr className="border-b border-line">
-            <th className="label text-left py-2.5 pl-5 sm:pl-6 pr-2 w-10">#</th>
+            <th className="label text-left py-2.5 pr-2 w-10">#</th>
             <th className="label text-left py-2.5 px-3">Holding</th>
             <th className="label text-right py-2.5 px-3">Your money</th>
-            <th className="label text-right py-2.5 pl-3 pr-5 sm:pr-6">Of portfolio</th>
+            <th className="label text-right py-2.5 pl-3">Of portfolio</th>
           </tr>
         </thead>
         <tbody>
@@ -132,15 +135,15 @@ export function ExposureList({ rows, total }: { rows: Exposure[]; total: number 
             const isOpen = open === r.key;
             return (
               <Fragment key={r.key}>
-                <tr className="border-b border-line hover:bg-surface-2 cursor-pointer" onClick={() => setOpen(isOpen ? null : r.key)}>
-                  <td className="py-2.5 pl-5 sm:pl-6 pr-2 text-muted tnum">{rank.get(r.key)}</td>
-                  <td className="py-2.5 px-3 min-w-0">
-                    <button type="button" aria-expanded={isOpen} className="flex items-start gap-2 text-left">
+                <tr className="border-b border-line hover:bg-surface-2 transition-colors cursor-pointer" onClick={() => setOpen(isOpen ? null : r.key)}>
+                  <td className="py-3 pr-2 text-muted tnum">{rank.get(r.key)}</td>
+                  <td className="py-3 px-3 min-w-0">
+                    <button type="button" aria-expanded={isOpen} className="flex items-start gap-2 text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
                       <IconChevronRight size={14} className={`mt-0.5 shrink-0 text-muted transition-transform ${isOpen ? "rotate-90" : ""}`} />
                       <span className="min-w-0">
                         <span className="font-medium">{r.name}</span>
                         <span className="flex items-center gap-1.5 text-[11.5px] text-muted mt-0.5">
-                          <span aria-hidden className="w-1.5 h-1.5 rounded-full" style={{ background: KIND_COLOR[r.kind] }} />
+                          <span aria-hidden className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: KIND_COLOR[r.kind] }} />
                           {EXPOSURE_KIND_LABELS[r.kind]}
                           {r.sector && <> · {r.sector}</>}
                           {" · "}
@@ -149,13 +152,21 @@ export function ExposureList({ rows, total }: { rows: Exposure[]; total: number 
                       </span>
                     </button>
                   </td>
-                  <td className={`py-2.5 px-3 text-right tnum font-medium ${r.amount < 0 ? "text-bad" : ""}`}>{inr(r.amount)}</td>
-                  <td className="py-2.5 pl-3 pr-5 sm:pr-6 text-right tnum">{pct(r.pct, 2)}</td>
+                  <td className={`py-3 px-3 text-right tnum font-medium ${r.amount < 0 ? "text-bad" : ""}`}>{inr(r.amount)}</td>
+                  <td className="py-3 pl-3 text-right tnum align-middle">
+                    {pct(r.pct, 2)}
+                    <span aria-hidden className="block mt-1.5 ml-auto h-1 w-20 sm:w-28 rounded-full bg-surface-3">
+                      <span
+                        className="block h-full rounded-full bg-accent grow-x"
+                        style={{ width: `${Math.min(100, (Math.max(0, r.pct) / maxPct) * 100)}%` }}
+                      />
+                    </span>
+                  </td>
                 </tr>
                 {isOpen && (
                   <tr className="border-b border-line bg-surface-2">
                     <td />
-                    <td colSpan={3} className="py-2.5 pl-3 pr-5 sm:pr-6">
+                    <td colSpan={3} className="py-3 pl-3">
                       <ul className="space-y-1 text-[12.5px]">
                         {r.via.map((v) => (
                           <li key={v.holdingId} className="flex flex-wrap justify-between gap-x-4">
@@ -175,9 +186,9 @@ export function ExposureList({ rows, total }: { rows: Exposure[]; total: number 
           })}
         </tbody>
       </table>
-      {filtered.length === 0 && <p className="px-6 py-8 text-center text-[13px] text-muted">Nothing matches.</p>}
+      {filtered.length === 0 && <p className="py-8 text-center text-[13px] text-muted">Nothing matches.</p>}
       {filtered.length > limit && (
-        <div className="px-5 sm:px-6 py-3 flex justify-center">
+        <div className="py-3 flex justify-center">
           <Button type="button" variant="ghost" onClick={() => setLimit(filtered.length)}>
             Show all {filtered.length} lines
           </Button>

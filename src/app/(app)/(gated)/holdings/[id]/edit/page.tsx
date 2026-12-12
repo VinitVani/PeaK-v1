@@ -39,7 +39,7 @@ export default async function EditHoldingPage({ params }: PageProps<"/holdings/[
           }}
         />
       </Card>
-      <Card className="max-w-4xl mt-5">
+      <Card className="max-w-4xl mt-12">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 className="text-[14px] font-semibold">Delete this holding</h3>

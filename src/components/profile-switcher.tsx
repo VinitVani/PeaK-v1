@@ -100,11 +100,11 @@ export function ProfileSwitcher({ profiles, activeId, compact = false }: { profi
         disabled={pending}
         className={`w-full flex items-center gap-2.5 rounded-lg border border-side-line bg-side-2 hover:bg-white/10 transition-colors text-left disabled:opacity-60 ${compact ? "px-2.5 h-9" : "px-3 h-11"}`}
       >
-        <span className="w-6 h-6 rounded-md bg-accent/20 text-accent text-[11px] font-bold flex items-center justify-center shrink-0 uppercase" aria-hidden>
+        <span className="w-6 h-6 rounded-md bg-side-accent/15 text-side-accent text-[11px] font-bold flex items-center justify-center shrink-0 uppercase" aria-hidden>
           {active.name.slice(0, 1)}
         </span>
         <span className="min-w-0 flex-1">
-          {!compact && <span className="block text-[10px] uppercase tracking-[0.08em] text-side-ink-2 leading-none">Profile</span>}
+          {!compact && <span className="block font-mono text-[9px] uppercase tracking-[0.15em] text-side-ink-2 leading-none">Profile</span>}
           <span className={`block truncate text-side-ink font-medium ${compact ? "text-[13px]" : "text-[13px] mt-1 leading-none"}`}>{pending ? "Switching…" : active.name}</span>
         </span>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-side-ink-2 shrink-0" aria-hidden>
@@ -131,7 +131,7 @@ export function ProfileSwitcher({ profiles, activeId, compact = false }: { profi
               onClick={() => choose(p.id)}
               className={`w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/10 focus:bg-white/10 focus:outline-none disabled:opacity-60 ${p.id === activeId ? "text-side-ink font-medium" : "text-side-ink-2"}`}
             >
-              <span className="w-4 flex justify-center">{p.id === activeId && <IconCheck size={14} className="text-accent" />}</span>
+              <span className="w-4 flex justify-center">{p.id === activeId && <IconCheck size={14} className="text-side-accent" />}</span>
               <span className="truncate">{p.name}</span>
             </button>
           ))}

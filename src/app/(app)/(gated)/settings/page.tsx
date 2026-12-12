@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { IconAlert, IconCheck } from "@/components/icons";
-import { Button, Card, Field, FormSection, PageHeader } from "@/components/ui";
+import { Reveal } from "@/components/motion";
+import { Button, Field, FormSection, PageHeader } from "@/components/ui";
 import { rebuildHistory, saveSettings, sendTestDigest } from "@/lib/actions";
 import { dailyRowCount } from "@/lib/daily";
 import { pageConn } from "@/lib/db";
@@ -16,6 +17,7 @@ const ERRORS: Record<string, string> = {
   expenses: "Monthly expenses must be a positive number.",
   time: "Pick a valid daily time between 00:00 and 23:59.",
   ai: "The Ollama address must be an http(s) URL, for example http://localhost:11434.",
+  goal: "Check the goal fields: amounts must be positive numbers and the target month a real month.",
 };
 
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
@@ -63,9 +65,11 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
         </p>
       )}
 
-      <form action={saveSettings}>
-        <input type="hidden" name="profileId" value={profile.id} />
-        <Card className="max-w-4xl">
+      <div className="max-w-4xl">
+        <Reveal>
+        <form action={saveSettings}>
+          <input type="hidden" name="profileId" value={profile.id} />
+
           <FormSection title="Target allocation" description={`Percent of net worth per asset class. Leave blank for no target; the total can't exceed 100%.${targetTotal ? ` Currently totals ${targetTotal}%.` : ""}`}>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
               {ASSET_CLASSES.map((c) => (
@@ -84,6 +88,20 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
             <Field label="Average monthly expenses (₹)" className="max-w-xs">
               <input name="monthlyExpenses" type="number" min={0} step="any" defaultValue={s.monthlyExpenses ?? ""} placeholder="e.g. 62500" />
             </Field>
+          </FormSection>
+
+          <FormSection title="Goal" description="A target corpus to work towards. The Plan page draws your goal line from it and projects when you'll get there.">
+            <div className="grid sm:grid-cols-3 gap-4">
+              <Field label="Target corpus (₹)" hint="Powers the Plan page's goal line. Blank = no goal.">
+                <input name="goalAmount" type="number" min={0} step="any" defaultValue={s.goal?.amount ?? ""} placeholder="e.g. 30000000" />
+              </Field>
+              <Field label="Target month (optional)">
+                <input name="goalDate" type="month" defaultValue={s.goal?.date ?? ""} />
+              </Field>
+              <Field label="Monthly investing (optional)" hint="Blank = your recent average contribution">
+                <input name="goalMonthly" type="number" min={0} step="any" defaultValue={s.goal?.monthly ?? ""} placeholder="e.g. 50000" />
+              </Field>
+            </div>
           </FormSection>
 
           <FormSection title="Daily digest" description="Every day at the time below (while the app is running) PeaK fetches prices, records the day's values and — if Telegram is set up — messages you a short summary.">
@@ -126,19 +144,15 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
             <p className="text-[12px] text-muted">The model only receives the same numbers Overview shows — you can inspect them under every review — and every figure it writes back is checked against them.</p>
           </FormSection>
 
-          <div className="pt-6 flex flex-wrap gap-2">
+          <div className="py-6 border-b border-line flex flex-wrap gap-2">
             <Button type="submit">Save settings</Button>
           </div>
-        </Card>
-      </form>
+        </form>
+        </Reveal>
 
-      <Card className="max-w-4xl mt-5">
-        <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
-          <div>
-            <h3 className="text-[14px] font-semibold">Maintenance</h3>
-            <p className="text-[12.5px] text-ink-2 mt-1 leading-relaxed">Tools for the daily ledger and the digest.</p>
-          </div>
-          <div className="flex flex-wrap gap-2 items-center">
+        <Reveal delay={60}>
+        <FormSection title="Maintenance" description="Tools for the daily ledger and the digest.">
+          <div className="flex flex-wrap items-center gap-2">
             <form action={sendTestDigest}>
               <input type="hidden" name="profileId" value={profile.id} />
               <Button type="submit" variant="secondary" disabled={!s.telegram}>
@@ -151,12 +165,13 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
                 Rebuild 90-day history
               </Button>
             </form>
-            <span className="text-[12px] text-muted">
-              {dailyRows} daily rows stored. Rebuilding refills days reconstructed from price history; days PeaK already recorded are kept as they were.
-            </span>
           </div>
-        </div>
-      </Card>
+          <p className="text-[12px] text-muted">
+            <span className="tnum">{dailyRows}</span> daily rows stored. Rebuilding refills days reconstructed from price history; days PeaK already recorded are kept as they were.
+          </p>
+        </FormSection>
+        </Reveal>
+      </div>
     </>
   );
 }

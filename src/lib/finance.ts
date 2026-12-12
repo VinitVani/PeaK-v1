@@ -460,3 +460,36 @@ export function buildPortfolio(holdings: HoldingMeta[], entries: EntryRow[]): Po
     monthMarketGain: latest?.marketGain ?? null,
   };
 }
+
+// ---------- Per-holding history (dossier pages) ----------
+
+export type RollingXirrPoint = { month: string; xirr: number | null };
+
+/**
+ * XIRR as it would have read at the end of each month, for ONE holding's entries.
+ * Flows mirror buildPortfolio exactly: CALC-17 (money in/out = value change minus the
+ * price move on units already held), CALC-20 (value 0 = closed, booked out at the last
+ * value), CALC-24 (a recorded price only counts while it reconciles with the value).
+ * Pure — no DB access — so it stays testable alongside buildPortfolio.
+ */
+export function holdingRollingXirr(entries: EntryRow[]): RollingXirrPoint[] {
+  const reconciles = (e: EntryRow) => e.price !== null && e.units !== null && e.price > 0 && Math.abs(e.units * e.price - e.value) <= Math.max(1, e.value * 0.005);
+  const out: RollingXirrPoint[] = [];
+  const flows: CashFlow[] = [];
+  let prev: EntryRow | null = null;
+  let tracked = 0;
+  for (const e of [...entries].sort((a, b) => a.month.localeCompare(b.month))) {
+    if (e.value === 0 && prev) {
+      flows.push({ date: valuationDate(e.month), amount: prev.value });
+      prev = null;
+      out.push({ month: e.month, xirr: null });
+      continue;
+    }
+    const delta = prev === null ? e.value : reconciles(prev) && reconciles(e) ? e.value - prev.value - prev.units! * (e.price! - prev.price!) : e.invested - prev.invested;
+    if (delta !== 0) flows.push({ date: valuationDate(e.month), amount: -delta });
+    prev = e;
+    tracked++;
+    out.push({ month: e.month, xirr: tracked >= 2 ? xirr([...flows, { date: valuationDate(e.month), amount: e.value }]) : null });
+  }
+  return out;
+}

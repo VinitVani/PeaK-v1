@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useActionState, useMemo, useState } from "react";
 import { IconAlert, IconRefresh } from "@/components/icons";
-import { Button, Card, ClassDot, Delta, DeltaChip, LinkButton, Td, Th } from "@/components/ui";
+import { Button, Card, ClassDot, Delta, Figure, FigureRow, LinkButton, Td, Th } from "@/components/ui";
 import { saveSnapshot, type SnapshotState } from "@/lib/actions";
 import { currentMonth, inr, inrDelta, monthLabel, pctDelta, timeLabel } from "@/lib/format";
 import { CASH_LIKE_TYPES, HOLDING_TYPE_LABELS, UNIT_PRICED_TYPES, type AssetClass, type HoldingType } from "@/lib/types";
@@ -147,15 +147,19 @@ export function SnapshotForm({ profileId, month, rows, note }: { profileId: stri
       <input type="hidden" name="profileId" value={profileId} />
       <input type="hidden" name="month" value={month} />
 
-      <div className="grid gap-4 grid-cols-2 xl:grid-cols-4 mb-5">
-        <Stat label="Net worth this month" value={inr(totals.value)} />
-        <Stat label="Total invested" value={inr(totals.invested)} />
-        <Stat label="Change vs last month" value={change === null ? "—" : inrDelta(change)} sub={change !== null ? <DeltaChip value={change} text={changePct === null ? "—" : pctDelta(changePct)} /> : undefined} />
-        <Stat label="Holdings entered" value={`${totals.counted} / ${rows.length}`} />
-      </div>
+      <FigureRow className="mb-8">
+        <Figure label="Net worth this month" value={inr(totals.value)} />
+        <Figure label="Total invested" value={inr(totals.invested)} />
+        <Figure
+          label="Change vs last month"
+          value={change === null ? "—" : inrDelta(change)}
+          delta={change !== null ? { value: change, text: changePct === null ? "—" : pctDelta(changePct) } : undefined}
+        />
+        <Figure label="Holdings entered" value={`${totals.counted} / ${rows.length}`} />
+      </FigureRow>
 
       {(state.error || clientInvalid.length > 0) && (
-        <p role="alert" className="mb-5 flex items-start gap-2 text-[13px] text-bad bg-bad-bg rounded-lg px-3 py-2">
+        <p role="alert" className="mb-6 flex items-start gap-2 text-[13px] font-medium text-bad">
           <IconAlert className="mt-0.5 shrink-0" />
           {clientInvalid.length > 0
             ? `Fix the highlighted ${clientInvalid.length === 1 ? "entry" : "entries"} (${clientInvalid.map((r) => r.name).join(", ")}) — only numbers are allowed.`
@@ -255,15 +259,5 @@ export function SnapshotForm({ profileId, month, rows, note }: { profileId: stri
         </LinkButton>
       </div>
     </form>
-  );
-}
-
-function Stat({ label, value, sub }: { label: string; value: string; sub?: React.ReactNode }) {
-  return (
-    <div className="card p-4 min-w-0">
-      <p className="label">{label}</p>
-      <p className="text-[22px] font-semibold tracking-[-0.02em] mt-2.5 truncate tnum">{value}</p>
-      {sub && <div className="mt-2">{sub}</div>}
-    </div>
   );
 }

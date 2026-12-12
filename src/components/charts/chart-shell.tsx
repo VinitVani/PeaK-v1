@@ -3,8 +3,9 @@
 import { useState, type ReactNode } from "react";
 
 /**
- * Card wrapper for a chart with a "Chart / Table" toggle so every value is
- * reachable without hover (the WCAG twin).
+ * Panel wrapper for a chart with a "Chart / Table" toggle so every value is
+ * reachable without hover (the WCAG twin). Charts sit on the page surface —
+ * no box; the section rule above them does the framing.
  */
 export function ChartShell({
   title,
@@ -21,20 +22,20 @@ export function ChartShell({
 }) {
   const [view, setView] = useState<"chart" | "table">("chart");
   return (
-    <section className="card p-5 sm:p-6 min-w-0">
+    <section className="min-w-0">
       <header className="flex items-start justify-between gap-4 mb-4">
         <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
-          {subtitle && <p className="text-[13px] text-ink-2 mt-0.5">{subtitle}</p>}
+          <h3 className="text-[14.5px] font-semibold tracking-tight">{title}</h3>
+          {subtitle && <p className="text-[12.5px] text-ink-2 mt-0.5">{subtitle}</p>}
         </div>
-        <div className="flex rounded-lg bg-surface-3 p-0.5 text-[12px] font-medium shrink-0" role="tablist">
+        <div className="flex rounded-lg bg-surface-3 p-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em] font-medium shrink-0" role="tablist">
           {(["chart", "table"] as const).map((v) => (
             <button
               key={v}
               role="tab"
               aria-selected={view === v}
               onClick={() => setView(v)}
-              className={`px-2.5 py-1 rounded-md capitalize transition-colors ${view === v ? "bg-surface text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}
+              className={`px-2.5 py-1.5 rounded-md transition-colors ${view === v ? "bg-surface text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}
             >
               {v}
             </button>

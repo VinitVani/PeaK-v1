@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DangerForm } from "@/components/danger-form";
 import { IconAlert, IconArrowRight, IconCalendar } from "@/components/icons";
-import { Button, Card, Delta, Empty, PageHeader, Td, Th } from "@/components/ui";
+import { Reveal } from "@/components/motion";
+import { Button, Delta, Empty, PageHeader, Td, Th } from "@/components/ui";
 import { createSnapshot, deleteSnapshot } from "@/lib/actions";
 import { pageConn } from "@/lib/db";
 import { currentMonth, inr, inrDelta, monthLabel, pctDelta } from "@/lib/format";
-import { getPortfolio, listHoldings, listSnapshots } from "@/lib/queries";
+import { getPortfolio, getSnapshotEntries, listHoldings, listSnapshots } from "@/lib/queries";
 
 export const metadata: Metadata = { title: "Monthly updates" };
 
@@ -25,6 +26,9 @@ export default async function SnapshotsPage({ searchParams }: PageProps<"/snapsh
   const byMonth = new Map(p.series.map((s) => [s.month, s]));
   const hasCurrent = snaps.some((s) => s.month === currentMonth());
   const error = typeof err === "string" ? ERRORS[err] : undefined;
+
+  // How many holdings each month actually recorded (blank values are skipped rows).
+  const covered = new Map(await Promise.all(snaps.map(async (s) => [s.id, (await getSnapshotEntries(s.id)).length] as const)));
 
   return (
     <>
@@ -55,7 +59,7 @@ export default async function SnapshotsPage({ searchParams }: PageProps<"/snapsh
       />
 
       {error && (
-        <p role="alert" className="mb-5 flex items-center gap-2 text-[13px] font-medium text-bad bg-bad-bg px-3 py-2 rounded-lg">
+        <p role="alert" className="mb-6 flex items-center gap-2 text-[13px] font-medium text-bad">
           <IconAlert /> {error}
         </p>
       )}
@@ -65,59 +69,70 @@ export default async function SnapshotsPage({ searchParams }: PageProps<"/snapsh
       ) : snaps.length === 0 ? (
         <Empty icon={<IconCalendar size={22} />} title="No months recorded yet" body="Pick a month above and enter the current value of each holding." />
       ) : (
-        <Card padded={false}>
-          <div className="relative overflow-x-auto">
-            <table className="w-full text-[13px] tnum min-w-[640px]">
-              <thead>
-                <tr className="border-b border-line">
-                  <Th>Month</Th>
-                  <Th align="right">Invested</Th>
-                  <Th align="right">Net worth</Th>
-                  <Th align="right">Change</Th>
-                  <Th>Note</Th>
-                  <Th align="right">
-                    <span className="sr-only">Actions</span>
-                  </Th>
-                </tr>
-              </thead>
-              <tbody>
-                {snaps.map((s, i) => {
-                  const t = byMonth.get(s.month);
-                  const prev = byMonth.get(snaps[i + 1]?.month ?? "");
-                  const change = t && prev ? t.value - prev.value : null;
-                  const changePct = change !== null && prev && prev.value > 0 ? (change / prev.value) * 100 : null;
-                  return (
-                    <tr key={s.id} className="border-b border-line last:border-0 hover:bg-surface-2/50 transition-colors">
-                      <Td>
-                        <Link href={`/snapshots/${s.month}`} className="font-medium hover:text-accent transition-colors">
+        <Reveal>
+        <div className="relative overflow-x-auto">
+          <table className="w-full text-[13px] tnum min-w-[700px]">
+            <thead>
+              <tr className="border-b border-line">
+                <Th>Month</Th>
+                <Th align="right">Invested</Th>
+                <Th align="right">Net worth</Th>
+                <Th align="right">Change</Th>
+                <Th align="right">Holdings</Th>
+                <Th align="right">
+                  <span className="sr-only">Actions</span>
+                </Th>
+              </tr>
+            </thead>
+            <tbody>
+              {snaps.map((s, i) => {
+                const t = byMonth.get(s.month);
+                const prev = byMonth.get(snaps[i + 1]?.month ?? "");
+                const change = t && prev ? t.value - prev.value : null;
+                const changePct = change !== null && prev && prev.value > 0 ? (change / prev.value) * 100 : null;
+                return (
+                  <tr key={s.id} className="border-b border-line hover:bg-surface-2 transition-colors">
+                    <Td>
+                      <div className="min-w-0 max-w-[300px]">
+                        <Link
+                          href={`/snapshots/${s.month}`}
+                          className="font-display text-[16px] font-semibold tracking-[-0.01em] hover:text-accent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-sm"
+                        >
                           {monthLabel(s.month)}
                         </Link>
-                      </Td>
-                      <Td align="right" className="text-ink-2">
-                        {t ? inr(t.invested) : "—"}
-                      </Td>
-                      <Td align="right" className="font-medium">
-                        {t ? inr(t.value) : "—"}
-                      </Td>
-                      <Td align="right">
-                        <Delta value={change} text={change === null ? "—" : `${inrDelta(change)} (${pctDelta(changePct ?? 0)})`} />
-                      </Td>
-                      <Td className="text-ink-2 max-w-[260px] truncate">{s.note ?? ""}</Td>
-                      <Td align="right">
-                        <div className="flex justify-end items-center gap-1">
-                          <Link href={`/snapshots/${s.month}`} className="text-[12.5px] font-medium text-ink-2 hover:text-ink px-2 py-1 rounded-md hover:bg-surface-3">
-                            Edit
-                          </Link>
-                          <DangerForm action={deleteSnapshot.bind(null, conn.profile.id, s.id)} confirmText={`Delete all values recorded for ${monthLabel(s.month)}?`} label="Delete" variant="ghost" />
-                        </div>
-                      </Td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+                        {s.note && <div className="text-[12px] text-muted mt-0.5 truncate">{s.note}</div>}
+                      </div>
+                    </Td>
+                    <Td align="right" className="text-ink-2">
+                      {t ? inr(t.invested) : "—"}
+                    </Td>
+                    <Td align="right" className="font-medium">
+                      {t ? inr(t.value) : "—"}
+                    </Td>
+                    <Td align="right">
+                      <Delta value={change} text={change === null ? "—" : `${inrDelta(change)} (${pctDelta(changePct ?? 0)})`} />
+                    </Td>
+                    <Td align="right" className="text-ink-2">
+                      {covered.get(s.id) ?? 0}
+                    </Td>
+                    <Td align="right">
+                      <div className="flex justify-end items-center gap-1">
+                        <Link
+                          href={`/snapshots/${s.month}`}
+                          className="text-[12.5px] font-medium text-ink-2 hover:text-ink px-2 py-1 rounded-md hover:bg-surface-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                          Edit
+                        </Link>
+                        <DangerForm action={deleteSnapshot.bind(null, conn.profile.id, s.id)} confirmText={`Delete all values recorded for ${monthLabel(s.month)}?`} label="Delete" variant="ghost" />
+                      </div>
+                    </Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        </Reveal>
       )}
     </>
   );

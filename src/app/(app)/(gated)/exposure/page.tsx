@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { ExposureList, ManualLink, RefreshLookThrough } from "@/components/exposure-client";
 import { IconCheck, IconInfo, IconLayers } from "@/components/icons";
-import { StatTile } from "@/components/stat-tile";
-import { Badge, Card, Empty, PageHeader, Td, Th } from "@/components/ui";
+import { CountUp, Reveal } from "@/components/motion";
+import { Badge, Empty, Figure, FigureRow, PageHeader, Section, Td, Th } from "@/components/ui";
 import { pageConn } from "@/lib/db";
 import { applyLivePrices } from "@/lib/finance";
 import { dateShort, inr, inrCompact, pct, timeLabel } from "@/lib/format";
@@ -19,7 +19,7 @@ const TOP_N = 20;
 function Bars({ rows }: { rows: { key: string; name: string; sub?: string; amount: number; pct: number; color: string }[] }) {
   const max = Math.max(...rows.map((r) => r.amount), 1);
   return (
-    <ul className="space-y-3">
+    <ul className="space-y-3.5">
       {rows.map((r) => (
         <li key={r.key} className="text-[13px]">
           <div className="flex items-baseline justify-between gap-3">
@@ -32,8 +32,8 @@ function Bars({ rows }: { rows: { key: string; name: string; sub?: string; amoun
               <span className="text-muted"> · {inrCompact(r.amount)}</span>
             </span>
           </div>
-          <div className="h-1.5 mt-1.5 rounded-full bg-surface-3">
-            <div className="h-full rounded-full" style={{ width: `${Math.max(0.5, (Math.max(0, r.amount) / max) * 100)}%`, background: r.color }} />
+          <div className="h-1 mt-1.5 rounded-full bg-surface-3" aria-hidden>
+            <div className="h-full rounded-full grow-x" style={{ width: `${Math.max(0.5, (Math.max(0, r.amount) / max) * 100)}%`, background: r.color }} />
           </div>
         </li>
       ))}
@@ -76,6 +76,7 @@ export default async function ExposurePage({ searchParams }: PageProps<"/exposur
   const top10 = companies.slice(0, 10).reduce((s, e) => s + e.pct, 0);
   const viaFunds = new Set(companies.flatMap((c) => c.via.map((v) => v.holdingId))).size;
   const needsAttention = status.filter((s) => s.kind === "none" || s.kind === "etf" || s.method === "manual" || (s.portfolioError && s.kind === "scheme"));
+  const showFigures = splittable > 0 && fetchedAny;
 
   return (
     <>
@@ -88,6 +89,20 @@ export default async function ExposurePage({ searchParams }: PageProps<"/exposur
           </>
         }
         action={splittable > 0 ? <RefreshLookThrough profileId={profile.id} label={fetchedAny ? "Refresh fund portfolios" : "Fetch fund portfolios"} /> : undefined}
+        figures={
+          showFigures ? (
+            <FigureRow>
+              <Figure
+                label="Split into securities"
+                value={<CountUp value={lt.total > 0 ? (lt.splitValue / lt.total) * 100 : 0} format="pct" />}
+                sub={<>{inrCompact(lt.splitValue)} of {inrCompact(lt.total)} looked through</>}
+              />
+              <Figure label="Companies you own" value={<CountUp value={companies.length} format="int" />} sub={<>through {viaFunds} holding{viaFunds === 1 ? "" : "s"}</>} />
+              <Figure label="Top 10 companies" value={<CountUp value={top10} format="pct" />} sub="of your whole portfolio" />
+              <Figure label="Largest company" value={companies[0] ? pct(companies[0].pct, 2) : "—"} sub={<span className="block truncate">{companies[0]?.name ?? "No shares"}</span>} />
+            </FigureRow>
+          ) : undefined
+        }
       />
 
       {refreshed && (
@@ -111,30 +126,31 @@ export default async function ExposurePage({ searchParams }: PageProps<"/exposur
         />
       ) : (
         <>
-          <p className="mb-5 flex items-start gap-2 text-[12.5px] text-ink-2">
+          <p className="flex items-start gap-2 text-[12.5px] text-ink-2">
             <IconInfo size={15} className="mt-0.5 shrink-0 text-muted" />
             <span>
               Fund portfolios{lt.asOf ? ` as of ${dateShort(lt.asOf)}` : ""} from Groww{lastSuccess ? `, fetched ${timeLabel(lastSuccess)}` : ""}. Funds disclose once a month, so the split is month-end while the rupee values are today&apos;s — treat small lines as approximate.
             </span>
           </p>
 
-          <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 mb-5">
-            <StatTile label="Split into securities" value={pct(lt.total > 0 ? (lt.splitValue / lt.total) * 100 : 0, 0)} sub={<span className="text-muted">{inrCompact(lt.splitValue)} of {inrCompact(lt.total)} looked through</span>} />
-            <StatTile label="Companies you own" value={String(companies.length)} sub={<span className="text-muted">through {viaFunds} holding{viaFunds === 1 ? "" : "s"}</span>} />
-            <StatTile label="Top 10 companies" value={pct(top10)} sub={<span className="text-muted">of your whole portfolio</span>} />
-            <StatTile label="Largest company" value={companies[0] ? pct(companies[0].pct, 2) : "—"} sub={<span className="text-muted truncate">{companies[0]?.name ?? "No shares"}</span>} />
-          </div>
-
-          <div className="grid gap-5 lg:grid-cols-[3fr_2fr] mb-5">
-            <Card title={`Your ${Math.min(TOP_N, companies.length)} largest companies`} subtitle="Direct shares plus every fund's slice, as a share of your whole portfolio" className="min-w-0">
+          <Section
+            label="Concentration"
+            title={`Your ${Math.min(TOP_N, companies.length)} largest companies`}
+            meta={<span>direct shares plus every fund&apos;s slice, of your whole portfolio</span>}
+          >
+            <Reveal>
               {companies.length ? (
                 <Bars rows={companies.slice(0, TOP_N).map((e) => ({ key: e.key, name: e.name, sub: e.via.length > 1 ? `${e.via.length} holdings` : e.via[0]?.name, amount: e.amount, pct: e.pct, color: KIND_COLOR[e.kind] }))} />
               ) : (
                 <p className="text-[13px] text-muted">None of your holdings hold shares.</p>
               )}
-            </Card>
-            <div className="space-y-5 min-w-0">
-              <Card title="What it adds up to" subtitle="Every rupee, by what it's actually in">
+            </Reveal>
+          </Section>
+
+          <Section label="Allocation" title="What it adds up to" meta={<span>every rupee, by what it&apos;s actually in</span>}>
+            <Reveal delay={60}>
+            <div className="grid gap-x-14 gap-y-8 lg:grid-cols-2">
+              <div className="min-w-0">
                 <div className="flex h-2.5 rounded-full overflow-hidden gap-[2px] mb-4" aria-hidden>
                   {lt.byKind.filter((k) => k.amount > 0).map((k) => (
                     <div key={k.kind} style={{ width: `${k.pct}%`, background: KIND_COLOR[k.kind] }} />
@@ -142,7 +158,7 @@ export default async function ExposurePage({ searchParams }: PageProps<"/exposur
                 </div>
                 <ul className="divide-y divide-line text-[13px]">
                   {lt.byKind.map((k) => (
-                    <li key={k.kind} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                    <li key={k.kind} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
                       <span className="flex items-center gap-2">
                         <span aria-hidden className="w-2 h-2 rounded-full" style={{ background: KIND_COLOR[k.kind] }} />
                         {EXPOSURE_KIND_LABELS[k.kind]}
@@ -154,20 +170,28 @@ export default async function ExposurePage({ searchParams }: PageProps<"/exposur
                     </li>
                   ))}
                 </ul>
-              </Card>
+              </div>
               {lt.sectors.length > 0 && (
-                <Card title="Sectors" subtitle="Your shares only, direct and through funds">
+                <div className="min-w-0">
+                  <div className="label mb-1">Sectors</div>
+                  <p className="text-[12px] text-muted mb-4">Your shares only, direct and through funds.</p>
                   <Bars rows={lt.sectors.slice(0, 10).map((s) => ({ key: s.sector, name: s.sector, amount: s.amount, pct: s.pct, color: KIND_COLOR.equity }))} />
-                </Card>
+                </div>
               )}
             </div>
-          </div>
+            </Reveal>
+          </Section>
 
           {needsAttention.length > 0 && (
-            <Card title="Kept as one line" subtitle="PeaK only splits a holding when it can match it exactly. Link one by hand if you know its Groww page." className="mb-5" padded={false}>
+            <Section
+              label="Unmatched"
+              title="Kept as one line"
+              meta={<span>PeaK only splits a holding it can match exactly — link one by hand if you know its Groww page</span>}
+            >
+              <Reveal delay={60} as="div">
               <ul className="divide-y divide-line">
                 {needsAttention.map((s) => (
-                  <li key={s.holdingId} className="px-5 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-[13px]">
+                  <li key={s.holdingId} className="py-3.5 flex flex-wrap items-center justify-between gap-3 text-[13px]">
                     <div className="min-w-0">
                       <div className="font-medium flex items-center gap-2">
                         {s.name}
@@ -185,26 +209,29 @@ export default async function ExposurePage({ searchParams }: PageProps<"/exposur
                   </li>
                 ))}
               </ul>
-            </Card>
+              </Reveal>
+            </Section>
           )}
 
-          <Card title="Everything you own" subtitle="Click a line to see which holdings it comes through" padded={false} className="mb-5">
-            <ExposureList rows={lt.exposures} total={lt.total} />
-          </Card>
+          <Section label="Register" title="Everything you own" meta={<span>click a line to see which holdings it comes through</span>}>
+            <Reveal delay={90}>
+              <ExposureList rows={lt.exposures} total={lt.total} />
+            </Reveal>
+          </Section>
 
           {lt.funds.length > 0 && (
-            <div>
-              <h2 className="label mb-3">Inside each fund</h2>
-              <div className="space-y-3">
+            <Section label="Funds" title="Inside each fund">
+              <Reveal delay={120}>
+              <div className="divide-y divide-line">
                 {lt.funds.map((f) => (
-                  <details key={f.holdingId} className="card">
-                    <summary className="cursor-pointer px-5 sm:px-6 py-3 text-[13.5px] flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="font-medium">{f.name}</span>
+                  <details key={f.holdingId}>
+                    <summary className="cursor-pointer py-3 text-[13.5px] flex flex-wrap items-baseline justify-between gap-2 hover:bg-surface-2 transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                      <span className="font-medium min-w-0 truncate">{f.name}</span>
                       <span className="text-muted text-[12.5px] tnum">
                         {inr(f.value)} · {f.rows.length} lines{f.asOf ? ` · as of ${dateShort(f.asOf)}` : ""}
                       </span>
                     </summary>
-                    <div className="overflow-x-auto border-t border-line">
+                    <div className="overflow-x-auto pb-2">
                       <table className="w-full text-[13px]">
                         <thead>
                           <tr className="border-b border-line">
@@ -229,7 +256,8 @@ export default async function ExposurePage({ searchParams }: PageProps<"/exposur
                   </details>
                 ))}
               </div>
-            </div>
+              </Reveal>
+            </Section>
           )}
         </>
       )}

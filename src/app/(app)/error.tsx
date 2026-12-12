@@ -11,7 +11,7 @@ export default function AppError({ error, reset }: { error: Error & { digest?: s
       <div className="mx-auto w-11 h-11 rounded-xl bg-bad-bg text-bad flex items-center justify-center mb-4">
         <IconAlert size={22} />
       </div>
-      <h1 className="text-[18px] font-semibold tracking-tight">{access ? "Your session has ended" : "Something went wrong"}</h1>
+      <h1 className="font-display text-[19px] font-semibold tracking-[-0.01em]">{access ? "Your session has ended" : "Something went wrong"}</h1>
       <p className="text-[13.5px] text-ink-2 mt-2 leading-relaxed">
         {access ? "Sign in again, or unlock the profile, to continue." : error.message || "An unexpected error occurred."}
       </p>

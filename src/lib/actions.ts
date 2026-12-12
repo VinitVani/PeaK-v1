@@ -330,7 +330,17 @@ export async function saveSettings(fd: FormData) {
   if (aiModel && !/^https?:\/\/[^\s/]+/.test(aiBaseUrl)) redirect("/settings?err=ai");
   const ai = aiModel ? { baseUrl: aiBaseUrl, model: aiModel } : null;
 
-  writeSettings(db, { targets, monthlyExpenses: okOrNull(expenses), telegram, dailyTime, ai });
+  // The goal line: a positive target amount turns it on; date must be a real month.
+  const goalAmount = parseAmount(fd, "goalAmount");
+  if (goalAmount.kind === "invalid") redirect("/settings?err=goal");
+  const goalDateRaw = str(fd, "goalDate").trim();
+  if (goalDateRaw && !/^\d{4}-(0[1-9]|1[0-2])$/.test(goalDateRaw)) redirect("/settings?err=goal");
+  const goalMonthly = parseAmount(fd, "goalMonthly");
+  if (goalMonthly.kind === "invalid") redirect("/settings?err=goal");
+  const amount = okOrNull(goalAmount);
+  const goal = amount && amount > 0 ? { amount, date: goalDateRaw || null, monthly: okOrNull(goalMonthly) } : null;
+
+  writeSettings(db, { targets, monthlyExpenses: okOrNull(expenses), telegram, dailyTime, ai, goal });
   revalidateAll();
   redirect("/settings?saved=1");
 }
@@ -606,7 +616,12 @@ async function setActiveCookie(id: string) {
 
 export async function switchProfile(id: string) {
   await assertSession();
-  if (!getProfile(id)) redirect("/profiles?err=unknown");
+  const target = getProfile(id);
+  if (!target) redirect("/profiles?err=unknown");
+  // SEC-14: switching to a PIN-protected profile always re-asks for the PIN, even inside
+  // the unlock window — so the demo profile can be shown around without the real one
+  // sitting one click away behind a still-warm unlock cookie.
+  if (requiresPin(target)) await lock(target);
   await setActiveCookie(id);
   revalidateAll();
   redirect("/");

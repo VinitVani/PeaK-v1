@@ -5,11 +5,13 @@ import { count } from "drizzle-orm";
 import { ChangePasswordForm } from "@/components/change-password-form";
 import { DangerForm } from "@/components/danger-form";
 import { IconAlert, IconCheck, IconLock } from "@/components/icons";
+import { CountUp, Reveal } from "@/components/motion";
 import { NewProfileForm } from "@/components/new-profile-form";
-import { Badge, Button, Card, Field, PageHeader } from "@/components/ui";
+import { Badge, Button, Field, PageHeader, Section } from "@/components/ui";
 import { changePinAction, deleteProfileAction, renameProfileAction, switchProfile } from "@/lib/actions";
 import { hasPin, isUnlocked, requiresPin } from "@/lib/auth";
 import { dbForProfile, holdings, snapshots } from "@/lib/db";
+import { dateShort } from "@/lib/format";
 import { getActiveProfile, listProfiles, profilePath } from "@/lib/profiles";
 
 export const metadata: Metadata = { title: "Profiles" };
@@ -83,98 +85,114 @@ export default async function ProfilesPage({ searchParams }: PageProps<"/profile
         </p>
       )}
 
-      <div className="grid gap-5 lg:grid-cols-[1fr_380px] items-start">
-        <div className="space-y-4">
-          {rows.map((p) => {
-            const isActive = p.id === active.id;
-            return (
-              <Card key={p.id} className={isActive ? "ring-1 ring-accent/40" : ""}>
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <span className="w-8 h-8 rounded-lg bg-accent-bg text-accent text-[13px] font-bold flex items-center justify-center uppercase">{p.name.slice(0, 1)}</span>
-                      <h2 className="text-[15px] font-semibold tracking-tight truncate">{p.name}</h2>
-                      {isActive && <Badge tone="accent">Active</Badge>}
-                      {p.isDemo ? <Badge>Demo · no PIN</Badge> : hasPin(p) ? <Badge tone="good">PIN set</Badge> : <Badge tone="warn">PIN required</Badge>}
-                      {!p.open && (
-                        <span className="inline-flex items-center gap-1 text-[12px] text-muted">
-                          <IconLock /> locked
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[12.5px] text-muted mt-2 tnum">
-                      {p.open ? `${p.holdings} holding${p.holdings === 1 ? "" : "s"} · ${p.snapshots} month${p.snapshots === 1 ? "" : "s"} · ` : ""}
-                      {fmtBytes(p.size)} · <span className="font-mono break-all">{p.displayPath}</span>
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {!isActive && (
-                      <form action={switchProfile.bind(null, p.id)}>
-                        <Button type="submit" variant="secondary">
-                          Switch to this
-                        </Button>
-                      </form>
-                    )}
-                    {/* SEC-02: a locked profile can't be deleted from here */}
-                    {profiles.length > 1 && p.open && (
-                      <DangerForm
-                        action={deleteProfileAction.bind(null, p.id)}
-                        confirmText={`Delete the profile "${p.name}" and its database file permanently? All its holdings and history will be lost.`}
-                        label="Delete"
-                        variant="ghost"
-                      />
+      <Reveal>
+      <ul className="divide-y divide-line">
+        {rows.map((p) => {
+          const isActive = p.id === active.id;
+          return (
+            <li key={p.id} className="py-6 first:pt-0">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="font-display text-[18px] font-semibold tracking-[-0.01em] truncate min-w-0">{p.name}</h2>
+                    {isActive && <Badge tone="accent">Active</Badge>}
+                    {p.isDemo ? <Badge>Demo · no PIN</Badge> : hasPin(p) ? <Badge tone="good">PIN set</Badge> : <Badge tone="warn">PIN required</Badge>}
+                    {!p.open && (
+                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted">
+                        <IconLock /> locked
+                      </span>
                     )}
                   </div>
+                  <p className="font-mono text-[11px] text-muted mt-2 tnum break-all">
+                    Created {dateShort(p.createdAt.slice(0, 10))} ·{" "}
+                    {p.open ? (
+                      <>
+                        <CountUp value={p.holdings ?? 0} format="int" /> holding{p.holdings === 1 ? "" : "s"} · <CountUp value={p.snapshots ?? 0} format="int" /> month{p.snapshots === 1 ? "" : "s"} ·{" "}
+                      </>
+                    ) : null}
+                    {fmtBytes(p.size)} · {p.displayPath}
+                  </p>
                 </div>
+                <div className="flex items-center gap-2">
+                  {!isActive && (
+                    <form action={switchProfile.bind(null, p.id)}>
+                      <Button type="submit" variant="secondary">
+                        Switch to this
+                      </Button>
+                    </form>
+                  )}
+                  {/* SEC-02: a locked profile can't be deleted from here */}
+                  {profiles.length > 1 && p.open && (
+                    <DangerForm
+                      action={deleteProfileAction.bind(null, p.id)}
+                      confirmText={`Delete the profile "${p.name}" and its database file permanently? All its holdings and history will be lost.`}
+                      label="Delete"
+                      variant="ghost"
+                    />
+                  )}
+                </div>
+              </div>
 
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  {p.open ? (
-                    <form action={renameProfileAction} className="flex items-end gap-2">
-                      <input type="hidden" name="id" value={p.id} />
-                      <Field label="Name" className="flex-1">
-                        <input name="name" defaultValue={p.name} required maxLength={80} pattern=".*\S.*" title="Enter a name (not just spaces)" />
+              <div className="mt-4 grid gap-4 md:grid-cols-2">
+                {p.open ? (
+                  <form action={renameProfileAction} className="flex items-end gap-2">
+                    <input type="hidden" name="id" value={p.id} />
+                    <Field label="Name" className="flex-1 max-w-xs">
+                      <input name="name" defaultValue={p.name} required maxLength={80} pattern=".*\S.*" title="Enter a name (not just spaces)" />
+                    </Field>
+                    <Button type="submit" variant="secondary">
+                      Rename
+                    </Button>
+                  </form>
+                ) : (
+                  <p className="text-[12.5px] text-muted self-end">Switch to this profile and unlock it to rename or delete it.</p>
+                )}
+                {!p.isDemo && (
+                  <form action={changePinAction} className="flex items-end gap-2 flex-wrap">
+                    <input type="hidden" name="id" value={p.id} />
+                    {hasPin(p) && (
+                      <Field label="Current PIN" className="w-24">
+                        <input name="current" type="password" inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="off" required />
                       </Field>
-                      <Button type="submit" variant="secondary">
-                        Rename
-                      </Button>
-                    </form>
-                  ) : (
-                    <p className="text-[12.5px] text-muted self-end">Switch to this profile and unlock it to rename or delete it.</p>
-                  )}
-                  {!p.isDemo && (
-                    <form action={changePinAction} className="flex items-end gap-2 flex-wrap">
-                      <input type="hidden" name="id" value={p.id} />
-                      {hasPin(p) && (
-                        <Field label="Current PIN" className="w-24">
-                          <input name="current" type="password" inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="off" required />
-                        </Field>
-                      )}
-                      <Field label={hasPin(p) ? "New PIN" : "PIN"} className="w-24">
-                        <input name="pin" type="password" inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="off" required />
-                      </Field>
-                      <Field label="Confirm" className="w-24">
-                        <input name="confirm" type="password" inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="off" required />
-                      </Field>
-                      <Button type="submit" variant="secondary">
-                        {hasPin(p) ? "Change PIN" : "Set PIN"}
-                      </Button>
-                    </form>
-                  )}
-                </div>
-              </Card>
-            );
-          })}
+                    )}
+                    <Field label={hasPin(p) ? "New PIN" : "PIN"} className="w-24">
+                      <input name="pin" type="password" inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="off" required />
+                    </Field>
+                    <Field label="Confirm" className="w-24">
+                      <input name="confirm" type="password" inputMode="numeric" pattern="[0-9]{4,6}" maxLength={6} autoComplete="off" required />
+                    </Field>
+                    <Button type="submit" variant="secondary">
+                      {hasPin(p) ? "Change PIN" : "Set PIN"}
+                    </Button>
+                  </form>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      </Reveal>
+
+      <Reveal delay={60}>
+      <div className="mt-12 grid gap-x-14 gap-y-12 lg:grid-cols-2 items-start">
+        <div className="min-w-0">
+          <Section label="Create" title="New profile">
+            <p className="text-[12.5px] text-ink-2 mb-5">Real profiles need a 4–6 digit PIN. Demo profiles come with sample data and no PIN.</p>
+            <div className="max-w-md">
+              <NewProfileForm autoFocus={!!isNew} />
+            </div>
+          </Section>
         </div>
-
-        <div className="space-y-5">
-          <Card title="New profile" subtitle="Real profiles need a 4–6 digit PIN. Demo profiles come with sample data and no PIN." className={isNew ? "ring-1 ring-accent/40" : ""}>
-            <NewProfileForm autoFocus={!!isNew} />
-          </Card>
-          <Card title="Account" subtitle="Changing your password signs out every other browser and re-locks their profiles.">
-            <ChangePasswordForm />
-          </Card>
+        <div className="min-w-0">
+          <Section label="Account" title="Owner password">
+            <p className="text-[12.5px] text-ink-2 mb-5">Changing your password signs out every other browser and re-locks their profiles.</p>
+            <div className="max-w-md">
+              <ChangePasswordForm />
+            </div>
+          </Section>
         </div>
       </div>
+      </Reveal>
     </>
   );
 }

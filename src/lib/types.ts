@@ -116,9 +116,12 @@ export type Settings = {
   dailyTime: string;
   // Local model (Ollama) that writes the monthly review; null = not set up.
   ai: { baseUrl: string; model: string } | null;
+  // The goal line: target corpus in INR, optional target month ("YYYY-MM"), optional
+  // planned monthly investing (null = use the portfolio's own recent average).
+  goal: { amount: number; date: string | null; monthly: number | null } | null;
 };
 
-export const DEFAULT_SETTINGS: Settings = { targets: {}, monthlyExpenses: null, telegram: null, dailyTime: "18:30", ai: null };
+export const DEFAULT_SETTINGS: Settings = { targets: {}, monthlyExpenses: null, telegram: null, dailyTime: "18:30", ai: null, goal: null };
 
 /** Index / commodity quotes shown on the Today page. Order = display order. */
 export const MARKET_SYMBOLS: { symbol: string; label: string; kind: "index" | "gold" | "fx" }[] = [

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ResponsiveContainer, Tooltip, Treemap } from "recharts";
 import { inr, inrCompact, pct } from "@/lib/format";
 import { ASSET_CLASSES, ASSET_CLASS_LABELS, type AssetClass } from "@/lib/types";
@@ -17,13 +19,14 @@ type Node = {
   value: number;
   assetClass?: AssetClass;
   pct?: number;
+  holdingId?: number;
 };
 
 // Light fills need dark ink for legible in-cell labels.
 const DARK_INK_CLASSES: ReadonlySet<AssetClass> = new Set(["hybrid", "cash", "gold"]);
 
-function Cell(node: Node) {
-  const { x, y, width, height, depth, name, assetClass, pct: share } = node;
+function Cell(node: Node & { onOpen?: (holdingId: number) => void }) {
+  const { x, y, width, height, depth, name, assetClass, pct: share, holdingId, onOpen } = node;
   if (depth === 0 || !assetClass) return <g />;
   if (depth === 1) {
     return <rect x={x} y={y} width={width} height={height} fill="var(--surface-2)" />;
@@ -34,8 +37,15 @@ function Cell(node: Node) {
   const showPct = showName && height > 44 && share !== undefined;
   const maxChars = Math.max(3, Math.floor((width - 12) / 6.4));
   const label = name.length > maxChars ? name.slice(0, maxChars - 1) + "…" : name;
+  // Click-through is a pointer bonus — the keyboard path to each dossier is the
+  // Table view, where every row's name is a real link.
+  const clickable = holdingId !== undefined && onOpen !== undefined;
   return (
-    <g>
+    <g
+      onClick={clickable ? () => onOpen(holdingId) : undefined}
+      style={clickable ? { cursor: "pointer" } : undefined}
+      aria-hidden
+    >
       <rect x={x + 1} y={y + 1} width={Math.max(0, width - 2)} height={Math.max(0, height - 2)} rx={4} fill={fill} fillOpacity={0.92} stroke="var(--surface)" strokeWidth={2} />
       {showName && (
         <text x={x + 8} y={y + 17} fill={ink} fontSize={12} fontWeight={600} style={{ pointerEvents: "none" }}>
@@ -52,6 +62,7 @@ function Cell(node: Node) {
 }
 
 export function HoldingsTreemap({ items }: { items: TreemapItem[] }) {
+  const router = useRouter();
   const classes = ASSET_CLASSES.filter((c) => items.some((i) => i.assetClass === c && i.size > 0));
   const data = classes.map((c) => ({
     name: ASSET_CLASS_LABELS[c],
@@ -69,7 +80,7 @@ export function HoldingsTreemap({ items }: { items: TreemapItem[] }) {
           nameKey="name"
           aspectRatio={4 / 3}
           isAnimationActive={false}
-          content={(node) => <Cell {...(node as unknown as Node)} />}
+          content={(node) => <Cell {...(node as unknown as Node)} onOpen={(id) => router.push(`/holdings/${id}`)} />}
         >
           <Tooltip
             content={({ active, payload }) => {
@@ -109,8 +120,15 @@ export function HoldingsTreemap({ items }: { items: TreemapItem[] }) {
       </thead>
       <tbody>
         {sorted.map((i) => (
-          <tr key={i.holdingId} className="border-b border-line last:border-0">
-            <td className="py-2 px-2">{i.name}</td>
+          <tr key={i.holdingId} className="border-b border-line last:border-0 hover:bg-surface-2 transition-colors">
+            <td className="py-2 px-2">
+              <Link
+                href={`/holdings/${i.holdingId}`}
+                className="font-medium hover:text-accent transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              >
+                {i.name}
+              </Link>
+            </td>
             <td className="py-2 px-2 text-ink-2">{ASSET_CLASS_LABELS[i.assetClass]}</td>
             <td className="text-right py-2 px-2">{inr(i.size)}</td>
             <td className="text-right py-2 px-2">{pct(i.pct)}</td>

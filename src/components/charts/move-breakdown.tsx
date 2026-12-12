@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Bar, BarChart, Cell, LabelList, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { inr, inrCompact, inrDelta, pctDelta } from "@/lib/format";
 import { ASSET_CLASS_LABELS, type AssetClass } from "@/lib/types";
@@ -68,7 +69,7 @@ export function MoveBreakdown({ b }: { b: Breakdown }) {
   const summary = (
     <div className="mb-3">
       <div className="flex items-baseline gap-2 flex-wrap">
-        <span className={`text-[22px] font-semibold tracking-tight tnum ${sign(b.total, inrDelta(b.total))}`}>{inrDelta(b.total)}</span>
+        <span className={`font-display num-display text-[23px] font-semibold tracking-[-0.01em] ${sign(b.total, inrDelta(b.total))}`}>{inrDelta(b.total)}</span>
         {b.pct !== null && <span className={`text-[13px] font-medium tnum ${sign(b.pct, pctDelta(b.pct))}`}>{pctDelta(b.pct)}</span>}
         <span className="text-[12.5px] text-muted">
           {b.range} · {ups} up · {downs} down
@@ -168,7 +169,12 @@ export function MoveBreakdown({ b }: { b: Breakdown }) {
                 <td className="py-2 px-2">
                   <span className="inline-flex items-center gap-1.5">
                     <span aria-hidden className="w-2 h-2 rounded-full shrink-0" style={{ background: `var(--c-${r.assetClass})` }} />
-                    {r.name}
+                    <Link
+                      href={`/holdings/${r.id}`}
+                      className="hover:text-accent transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      {r.name}
+                    </Link>
                   </span>
                   {r.note && <span className="block text-[11.5px] text-muted pl-3.5">{r.note}</span>}
                 </td>

@@ -140,10 +140,14 @@ export const IconCheck = ({ size = 16, ...p }: P) => (
 );
 
 /** Brand mark: a stylised peak. */
+/* The seal: a brass summit line over vault green, cream beacon on the peak.
+   Fixed colors on purpose — it sits on dark shell surfaces in both themes. */
 export const Logo = ({ size = 28 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-    <rect width="32" height="32" rx="8" fill="#2a78d6" />
-    <path d="M7 23 14 9l4 8 3-4 4 10" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+    <rect width="32" height="32" rx="9" fill="#1c231a" />
+    <rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="none" stroke="rgba(211,168,76,0.4)" />
+    <path d="M6.5 22.5 13.5 10l4 7.5 3-4.5 5 9.5" fill="none" stroke="#d3a84c" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    <circle cx="13.5" cy="10" r="1.7" fill="#f0efe4" />
   </svg>
 );
 

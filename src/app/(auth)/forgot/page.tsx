@@ -10,7 +10,7 @@ export default async function ForgotPasswordPage() {
   if (await readSession()) redirect("/");
   return (
     <>
-      <h1 className="text-[20px] font-semibold tracking-tight">Reset your password</h1>
+      <h1 className="font-display text-[21px] font-semibold tracking-[-0.01em]">Reset your password</h1>
       <p className="text-[13px] text-ink-2 mt-1 mb-5">
         PeaK can&apos;t email you, so it proves it&apos;s you by writing a one-time code to a file on this Mac. Your portfolios and
         profile PINs aren&apos;t changed.

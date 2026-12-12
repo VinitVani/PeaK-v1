@@ -156,7 +156,7 @@ export function buildAlerts(i: AlertInputs): Alert[] {
         tone: "warn",
         title: `${h.name} is ${inr(loss)} below what you invested (${pctDelta((-loss / h.invested) * 100)})`,
         body: `${inr(h.invested)} in, ${inr(nowValue(h))} now. Decide deliberately: average down, hold, or harvest the loss against gains elsewhere.`,
-        href: `/holdings/${h.id}/edit`,
+        href: `/holdings/${h.id}`,
       },
     });
   }

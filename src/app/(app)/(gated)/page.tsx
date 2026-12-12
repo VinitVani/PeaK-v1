@@ -2,11 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { Breakdown, MoveRow } from "@/components/charts/move-breakdown";
 import { DailyChart } from "@/components/charts/daily-chart";
-import { IconAlert, IconArrowRight, IconBriefcase, IconCalendar, IconCheck, IconInfo } from "@/components/icons";
-import { StatTile } from "@/components/stat-tile";
-import { TodayTiles } from "@/components/today-tiles";
+import { DrawdownChart } from "@/components/charts/drawdown-chart";
+import { PeakTerrain } from "@/components/charts/peak-terrain";
+import { IconAlert, IconArrowRight, IconBriefcase, IconCalendar, IconCheck } from "@/components/icons";
+import { Reveal } from "@/components/motion";
+import { ScrubProvider } from "@/components/scrub";
+import { Dial } from "@/components/streak-dial";
+import { TodayHero, type PeriodFigure } from "@/components/today-tiles";
 import { CaptureNowButton, TodayBootstrap } from "@/components/today-client";
-import { Badge, Card, Delta, DeltaChip, Empty, LinkButton, PageHeader } from "@/components/ui";
+import { Badge, Delta, Empty, LinkButton, PageHeader, Section } from "@/components/ui";
 import { buildAlerts, nextSipDate, type Alert, type HoldingMove } from "@/lib/alerts";
 import { dailyRowCount, hasRowsToday, readAttribution, readBenchmark, readDailySeries, readHoldingPeaks, readStreak, type Attribution } from "@/lib/daily";
 import { pageConn } from "@/lib/db";
@@ -15,8 +19,12 @@ import { currentMonth, dateShort, inr, inrCompact, inrDelta, monthLabel, pct, pc
 import { readMarket } from "@/lib/market";
 import { lastFetchedAt, readPriceCache } from "@/lib/prices";
 import { getPortfolio, getSettings, listHoldings } from "@/lib/queries";
+import { ASSET_CLASS_LABELS } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Today" };
+
+/** "2026-01" → "Jan '26" for the terrain's floor labels. */
+const shortMonth = (m: string) => `${monthLabel(m).slice(0, 3)} '${m.slice(2, 4)}`;
 
 function greeting(): string {
   const h = Number(
@@ -111,6 +119,17 @@ export default async function TodayPage() {
   );
   const { streak, checkedInToday } = readStreak(db);
 
+  // Time underwater: distance below the performance index's own running high — flows are
+  // already excluded because it runs on `index`, not raw value. Needs some history to mean anything.
+  let runningMax = 0;
+  const drawdown =
+    series.length >= 8
+      ? series.map((s) => {
+          runningMax = Math.max(runningMax, s.index);
+          return { date: s.date, dd: runningMax > 0 ? (s.index / runningMax - 1) * 100 : 0 };
+        })
+      : [];
+
   // DAILY-01: capture when today has no values yet, or linked prices haven't been tried for 4h.
   // A fund NAV cached without its day move (fetched before funds reported one) hides the fund
   // from Latest move until the next refresh — re-fetch, at most hourly.
@@ -137,7 +156,7 @@ export default async function TodayPage() {
           }
         : null;
 
-  // ---- Tile breakdowns: every holding's share of each tile's number ----
+  // ---- Figure breakdowns: every holding's share of each figure's number ----
   const nowById = new Map(p.holdings.map((h) => [h.id, live.byHolding.get(h.id)?.value ?? h.value]));
   const gainRows: MoveRow[] = p.holdings.map((h) => {
     const now = nowById.get(h.id)!;
@@ -255,6 +274,36 @@ export default async function TodayPage() {
     month: windowBreakdown(month, "month", "This month · by holding"),
   };
 
+  const figures: PeriodFigure[] = [
+    {
+      key: "latest",
+      label: "Latest move",
+      value: todayTile ? inrDelta(todayTile.amount) : "—",
+      raw: todayTile ? { value: todayTile.amount, format: "inrDelta" } : undefined,
+      chip: todayTile ? { value: todayTile.amount, text: pctDelta(todayTile.pct) } : undefined,
+      context: todayTile ? todayTile.label : "Capturing today’s values…",
+    },
+    {
+      key: "week",
+      label: "This week",
+      value: week.from ? inrDelta(week.total) : "—",
+      raw: week.from ? { value: week.total, format: "inrDelta" } : undefined,
+      chip: week.from ? { value: week.total, text: pctDelta(movePct(week)) } : undefined,
+      context: week.from ? `since ${dateShort(week.from)}${flowsNote(week)}` : "Needs a week of history",
+    },
+    {
+      key: "month",
+      label: "This month",
+      value: month.from ? inrDelta(month.total) : "—",
+      raw: month.from ? { value: month.total, format: "inrDelta" } : undefined,
+      chip: month.from ? { value: month.total, text: pctDelta(movePct(month)) } : undefined,
+      // DAILY-09: label the span actually covered, not a flat "90d".
+      context: month.from
+        ? `since ${dateShort(month.from)}${quarter.from && quarter.from !== month.from ? ` · ${spanDays(quarter)}d ${pctDelta(movePct(quarter))}` : ""}`
+        : "Needs a month of history",
+    },
+  ];
+
   const seriesHigh = series.reduce<{ total: number; date: string } | null>((acc, s) => (!acc || s.total > acc.total ? { total: s.total, date: s.date } : acc), null);
   const sips = holdings.map((h) => ({
     id: h.id,
@@ -262,7 +311,7 @@ export default async function TodayPage() {
     sipAmount: h.sipAmount,
     sipDay: h.sipDay,
   }));
-  // Alerts use the same latest move as the tile (fund NAVs included); the ledger's last
+  // Alerts use the same latest move as the figure (fund NAVs included); the ledger's last
   // day-on-day split is the fallback. DAILY-08: a long gap is labelled as such, not "today".
   const ledgerGap = day.from ? Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day.from}T00:00:00Z`)) / 86400000) : 1;
   const alertMoves: HoldingMove[] =
@@ -329,168 +378,152 @@ export default async function TodayPage() {
         }
       />
 
-      <TodayTiles
+      {/* Time scrub: hovering the daily chart makes the hero travel to that date. */}
+      <ScrubProvider>
+      <TodayHero
+        netWorth={{
+          total: totalNow,
+          exact: inr(totalNow),
+          live: hasLive,
+          spark: series.length >= 2 ? series.slice(-30).map((s) => s.total) : undefined,
+        }}
+        figures={figures}
         breakdowns={breakdowns}
-        tiles={[
-          {
-            key: "networth",
-            tile: (
-              <StatTile
-                label="Net worth"
-                value={inrCompact(totalNow)}
-                hero
-                badge={hasLive ? <Badge tone="good">Live</Badge> : undefined}
-                spark={series.length >= 2 ? series.slice(-30).map((s) => s.total) : undefined}
-                sub={<span className="text-ink-2 tnum">{inr(totalNow)}</span>}
-              />
-            ),
-          },
-          {
-            key: "latest",
-            tile: (
-              <StatTile
-                label="Latest move"
-                value={todayTile ? inrDelta(todayTile.amount) : "—"}
-                sub={
-                  todayTile ? (
-                    <>
-                      <DeltaChip value={todayTile.amount} text={pctDelta(todayTile.pct)} />
-                      <span className="text-muted">{todayTile.label}</span>
-                    </>
-                  ) : (
-                    <span className="text-muted">Capturing today&apos;s values…</span>
-                  )
-                }
-              />
-            ),
-          },
-          {
-            key: "week",
-            tile: (
-              <StatTile
-                label="This week"
-                value={week.from ? inrDelta(week.total) : "—"}
-                sub={
-                  week.from ? (
-                    <>
-                      <DeltaChip value={week.total} text={pctDelta(movePct(week))} />
-                      <span className="text-muted">
-                        since {dateShort(week.from)}
-                        {flowsNote(week)}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="text-muted">Needs a week of history</span>
-                  )
-                }
-              />
-            ),
-          },
-          {
-            key: "month",
-            tile: (
-              <StatTile
-                label="This month"
-                value={month.from ? inrDelta(month.total) : "—"}
-                sub={
-                  month.from ? (
-                    <>
-                      <DeltaChip value={month.total} text={pctDelta(movePct(month))} />
-                      <span className="text-muted">
-                        since {dateShort(month.from)}
-                        {/* DAILY-09: label the span actually covered, not a flat "90d". */}
-                        {quarter.from && quarter.from !== month.from ? ` · ${spanDays(quarter)}d ${pctDelta(movePct(quarter))}` : ""}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="text-muted">Needs a month of history</span>
-                  )
-                }
-              />
-            ),
-          },
-        ]}
+        art={
+          p.series.length >= 2 ? (
+            <PeakTerrain
+              series={p.series.map((s) => ({ month: s.month, byClass: s.byClass }))}
+              summitLabel={`ATH ${inrCompact(Math.max(...p.series.map((s) => s.value), totalNow))}`}
+              monthLabels={[shortMonth(p.series[0].month), shortMonth(p.series.at(-1)!.month)]}
+              ariaLabel={`Net worth as a mountain range by asset class, ${monthLabel(p.series[0].month)} to ${monthLabel(p.latestMonth)}: ${inr(p.series[0].value)} to ${inr(totalNow)}.`}
+              classLabels={ASSET_CLASS_LABELS}
+            />
+          ) : undefined
+        }
       />
 
-      {series.length >= 2 ? (
-        <div className="mb-5">
+      <Section label="Daily" title="Performance">
+        {series.length >= 2 ? (
           <DailyChart series={series} bench={bench} />
-        </div>
-      ) : (
-        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-line bg-surface px-4 py-3 text-[13px] text-ink-2">
-          <IconInfo className="mt-0.5 shrink-0 text-accent" />
-          <span>Daily history builds automatically from here — the chart appears once there are two days of values.</span>
-        </div>
-      )}
+        ) : (
+          <p className="max-w-xl text-[13px] leading-relaxed text-ink-2">Daily history builds automatically from here — the chart appears once there are two days of values.</p>
+        )}
 
-      <div className="grid gap-4 xl:grid-cols-3 mb-5 items-start">
-        <Card title="Needs attention" subtitle={alerts.length ? `${alerts.length} thing${alerts.length > 1 ? "s" : ""} worth a look` : "Nothing urgent"} className="xl:col-span-2">
-          {alerts.length === 0 ? (
-            <p className="text-[13px] text-ink-2 flex items-center gap-2">
-              <IconCheck className="text-good" /> All quiet. Prices are fresh, nothing moved sharply, no SIPs due this week.
-            </p>
-          ) : (
-            <ul className="divide-y divide-line -my-1">
-              {alerts.map((a, i) => (
-                <AlertRow key={i} a={a} />
-              ))}
-            </ul>
-          )}
-        </Card>
+        <div className="mt-10 grid gap-x-12 gap-y-10 lg:grid-cols-2 [&>*]:min-w-0">
+          {drawdown.length >= 8 && <DrawdownChart data={drawdown} />}
+          <div className="min-w-0">
+            <header className="mb-4">
+              <h3 className="text-[14.5px] font-semibold tracking-tight">Discipline</h3>
+              <p className="mt-0.5 text-[12.5px] text-ink-2">Check-ins and data coverage — the habit behind the numbers.</p>
+            </header>
+            <Dial
+              value={streak}
+              max={30}
+              label="Check-in streak"
+              sub={streak > 0 ? `${streak} day${streak === 1 ? "" : "s"} in a row · capture runs on its own each evening` : "Opens count once a day"}
+            />
+            <div className="mt-5 space-y-1.5 font-mono text-[11px] text-muted tnum">
+              <p>
+                {series.length} day{series.length === 1 ? "" : "s"} of daily history
+              </p>
+              <p>
+                {live.covered} of {p.holdings.length} holdings priced live
+              </p>
+              {checkedInToday && <p>Checked in today</p>}
+            </div>
+          </div>
+        </div>
+      </Section>
+      </ScrubProvider>
 
-        <div className="space-y-4 min-w-0">
-          <Card title="Market pulse" subtitle={market[0]?.priceDate ? `As of ${dateShort(market[0].priceDate)}` : "Indices, gold and the rupee"}>
-            <ul className="divide-y divide-line -my-1">
-              {market.map((mk) => (
-                <li key={mk.symbol} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-[13px]">
-                  <span className="text-ink-2">{mk.label}</span>
-                  <span className="tnum text-right">
-                    <span className="font-medium">
-                      {mk.price === null
-                        ? "—"
-                        : mk.kind === "fx"
-                          ? mk.price.toFixed(2)
-                          : mk.price.toLocaleString("en-IN", {
-                              maximumFractionDigits: 0,
-                            })}
+      <div className="mt-12 grid items-start gap-x-12 gap-y-12 xl:grid-cols-3">
+        <Section
+          title="Needs attention"
+          meta={<span className="font-mono text-[11px] text-muted">{alerts.length ? `${alerts.length} thing${alerts.length > 1 ? "s" : ""} worth a look` : "Nothing urgent"}</span>}
+          className="min-w-0 xl:col-span-2"
+        >
+          <Reveal>
+            {alerts.length === 0 ? (
+              <p className="flex items-center gap-2 text-[13px] text-ink-2">
+                <IconCheck className="text-good" /> All quiet. Prices are fresh, nothing moved sharply, no SIPs due this week.
+              </p>
+            ) : (
+              <ul className="divide-y divide-line">
+                {alerts.map((a, i) => (
+                  <Reveal as="li" key={i} delay={i * 70}>
+                    <AlertRow a={a} />
+                  </Reveal>
+                ))}
+              </ul>
+            )}
+          </Reveal>
+        </Section>
+
+        <div className="min-w-0">
+          <Reveal delay={80}>
+            <Section
+              title="Market pulse"
+              meta={<span className="font-mono text-[11px] text-muted">{market[0]?.priceDate ? `As of ${dateShort(market[0].priceDate)}` : "Indices, gold and the rupee"}</span>}
+            >
+              <ul className="divide-y divide-line">
+                {market.map((mk, i) => (
+                  <Reveal as="li" key={mk.symbol} delay={i * 50} className="flex items-center justify-between gap-3 py-2.5 text-[13px] first:pt-0 last:pb-0">
+                    <span className="min-w-0 truncate text-ink-2">{mk.label}</span>
+                    <span className="tnum text-right">
+                      <span className="font-medium">
+                        {mk.price === null
+                          ? "—"
+                          : mk.kind === "fx"
+                            ? mk.price.toFixed(2)
+                            : mk.price.toLocaleString("en-IN", {
+                                maximumFractionDigits: 0,
+                              })}
+                      </span>
+                      <span className="ml-2 inline-block w-16 text-right">
+                        <Delta value={mk.dayChangePct} text={mk.dayChangePct === null ? "—" : pctDelta(mk.dayChangePct)} className="text-[12px]" />
+                      </span>
                     </span>
-                    <span className="ml-2 inline-block w-16 text-right">
-                      <Delta value={mk.dayChangePct} text={mk.dayChangePct === null ? "—" : pctDelta(mk.dayChangePct)} className="text-[12px]" />
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Card>
-          <Card title="Up next" subtitle={sipMonthTotal ? `${inrCompact(sipMonthTotal)} of SIPs each month` : "Add SIP details on a holding to see them here"}>
-            <ul className="divide-y divide-line -my-1">
+                  </Reveal>
+                ))}
+              </ul>
+            </Section>
+          </Reveal>
+
+          <Reveal delay={160} className="mt-12">
+            <Section title="Up next" meta={sipMonthTotal ? <span className="font-mono text-[11px] text-muted">{inrCompact(sipMonthTotal)} of SIPs each month</span> : undefined}>
+            {!sipMonthTotal && <p className="mb-3 text-[12.5px] text-muted">Add SIP details on a holding to see them here.</p>}
+            <ul className="divide-y divide-line">
               {upcoming.map((s) => (
-                <li key={s.id} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-[13px]">
+                <li key={s.id} className="flex items-center justify-between gap-3 py-2.5 text-[13px] first:pt-0 last:pb-0">
                   <span className="min-w-0">
-                    <span className="block font-medium truncate">{s.name}</span>
-                    <span className="text-[12px] text-muted">{dateShort(s.date)}</span>
+                    <span className="block truncate font-medium">{s.name}</span>
+                    <span className="font-mono text-[11px] text-muted">{dateShort(s.date)}</span>
                   </span>
                   <span className="tnum font-medium">{inr(s.sipAmount!)}</span>
                 </li>
               ))}
-              <li className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-[13px]">
+              <li className="flex items-center justify-between gap-3 py-2.5 text-[13px] first:pt-0 last:pb-0">
                 <span className="min-w-0">
                   <span className="block font-medium">Monthly update</span>
-                  <span className="text-[12px] text-muted">{p.latestMonth < currentMonth() ? `${monthLabel(currentMonth())} not recorded yet` : `${monthLabel(p.latestMonth)} recorded`}</span>
+                  <span className="font-mono text-[11px] text-muted">{p.latestMonth < currentMonth() ? `${monthLabel(currentMonth())} not recorded yet` : `${monthLabel(p.latestMonth)} recorded`}</span>
                 </span>
-                <Link href={`/snapshots/${currentMonth()}`} className="text-[12.5px] font-medium text-accent hover:underline whitespace-nowrap">
+                <Link
+                  href={`/snapshots/${currentMonth()}`}
+                  className="whitespace-nowrap rounded-sm text-[12.5px] font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
                   {p.latestMonth < currentMonth() ? "Record" : "Edit"}
                 </Link>
               </li>
             </ul>
-          </Card>
+            </Section>
+          </Reveal>
         </div>
       </div>
 
       {settings.telegram === null && (
-        <p className="text-[12.5px] text-muted flex items-center gap-2">
+        <p className="mt-12 flex items-center gap-2 text-[12.5px] text-muted">
           <IconAlert size={14} /> Want this as a message every evening? Connect Telegram in{" "}
-          <Link href="/settings" className="text-accent hover:underline">
+          <Link href="/settings" className="rounded-sm text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
             Settings
           </Link>
           .
@@ -500,26 +533,26 @@ export default async function TodayPage() {
   );
 }
 
+/** One alert's content — the enclosing `Reveal as="li"` supplies the list item. */
 function AlertRow({ a }: { a: Alert }) {
   const dot = a.tone === "warn" ? "bg-bad" : a.tone === "good" ? "bg-good" : "bg-accent";
   const inner = (
     <div className="flex items-start gap-3">
-      <span className={`mt-[7px] w-1.5 h-1.5 rounded-full shrink-0 ${dot}`} aria-hidden />
+      <span className={`mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} aria-hidden />
       <div className="min-w-0">
         <p className="text-[13.5px] font-medium">{a.title}</p>
-        <p className="text-[12.5px] text-ink-2 leading-relaxed mt-0.5">{a.body}</p>
+        <p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-2">{a.body}</p>
       </div>
     </div>
   );
-  return (
-    <li className="py-3 first:pt-0 last:pb-0">
-      {a.href ? (
-        <Link href={a.href} className="block hover:opacity-80">
-          {inner}
-        </Link>
-      ) : (
-        inner
-      )}
-    </li>
+  return a.href ? (
+    <Link
+      href={a.href}
+      className="-mx-3 block rounded-lg px-3 py-3.5 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
+      {inner}
+    </Link>
+  ) : (
+    <div className="py-3.5">{inner}</div>
   );
 }

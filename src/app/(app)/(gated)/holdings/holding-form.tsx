@@ -111,7 +111,7 @@ export function HoldingForm({ profileId, initial = {} }: { profileId: string; in
       </FormSection>
 
       {state.error && (
-        <p role="alert" className="mt-6 flex items-start gap-2 text-[13px] text-bad bg-bad-bg rounded-lg px-3 py-2">
+        <p role="alert" className="mt-6 flex items-start gap-2 text-[13px] font-medium text-bad">
           <IconAlert className="mt-0.5 shrink-0" /> {state.error}
         </p>
       )}

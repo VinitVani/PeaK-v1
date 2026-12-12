@@ -10,7 +10,7 @@ export default async function LoginPage() {
   if (await readSession()) redirect("/");
   return (
     <>
-      <h1 className="text-[20px] font-semibold tracking-tight">Welcome back</h1>
+      <h1 className="font-display text-[21px] font-semibold tracking-[-0.01em]">Welcome back</h1>
       <p className="text-[13px] text-ink-2 mt-1 mb-5">Sign in to open your portfolios.</p>
       <LoginForm />
     </>

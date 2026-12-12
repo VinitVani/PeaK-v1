@@ -83,3 +83,22 @@ export function portfolioFor(db: Db): Portfolio {
 
   return buildPortfolio(hs, entries);
 }
+
+/** One holding's monthly rows across all snapshots, oldest first (dossier pages). */
+export async function getHoldingEntries(holdingId: number): Promise<EntryRow[]> {
+  const db = await activeDb();
+  return db
+    .select({
+      month: snapshots.month,
+      holdingId: snapshotEntries.holdingId,
+      invested: snapshotEntries.invested,
+      value: snapshotEntries.value,
+      units: snapshotEntries.units,
+      price: snapshotEntries.price,
+    })
+    .from(snapshotEntries)
+    .innerJoin(snapshots, eq(snapshotEntries.snapshotId, snapshots.id))
+    .where(eq(snapshotEntries.holdingId, holdingId))
+    .orderBy(asc(snapshots.month))
+    .all();
+}
